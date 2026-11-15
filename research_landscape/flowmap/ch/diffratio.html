@@ -1,0 +1,95 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">分布层面从头训练 · 第 2 讲 · 2025</p>
+    <h1>DiffRatio：<em>用分类器代替老师</em></h1>
+    <p class="lede">DMD 一类方法的梯度是两个 score 之差，而两个 score 之差恰好是对数密度比的梯度。DiffRatio 于是不再用老师 score 网络，而是训练一个分类器直接估计各个噪声水平上的密度比。预训练扩散模型只用来初始化生成器，不提供监督。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2502.08005" target="_blank" rel="noopener">2502.08005</a></b></span><span>ImageNet 64 <b>1 步 1.54</b></span><span>ImageNet 512 <b>1 步 1.41</b></span></div>
+    <div class="tagrow"><span>扩散 KL / JS</span><span>密度比</span><span>无老师监督</span></div>
+  </div>
+  <aside class="aside"><p>arXiv 初版标题是 "Towards Training One-Step Diffusion Models Without Distillation"。</p><p>严格说它用预训练扩散模型初始化，所以不完全是"从零开始"；但训练信号里没有老师。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>从分数蒸馏说起</h2>
+      <p>分数蒸馏（VSD、DMD）最小化生成分布与数据分布在各个噪声水平上的 KL（扩散 KL，DiKL）。对一步生成器 \(x_0=g_\theta(z)\)，加噪后得到 \(x_t\)，梯度是</p>
+      <div class="display">$$\nabla_\theta\,\mathrm{DiKL}=\sum_t w(t)\int q_\theta(x_t)\,\big(\class{tb}{\nabla_{x_t}\log q_\theta(x_t)}-\class{ta}{\nabla_{x_t}\log p_d(x_t)}\big)\frac{\partial x_t}{\partial\theta}\,\mathrm dx_t. \tag{1}$$</div>
+      <p>实践中要两个网络：<span class="hl-a">老师 score</span> 估计数据分布的 score，<span class="hl-b">学生 score</span> 在线跟踪生成分布的 score。两者都有误差，梯度估计就有两种偏差来源，而且辅助网络很大。</p>
+    </div>
+    <aside class="aside"><p>这就是"分布匹配蒸馏"分支的核心公式，DMD、DMD2 都从这里出发。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>score 之差就是密度比的梯度</h2>
+      <div class="display result">$$\nabla_{x_t}\log q_\theta(x_t)-\nabla_{x_t}\log p_d(x_t)=\nabla_{x_t}\log\frac{q_\theta(x_t)}{p_d(x_t)}. \tag{2}\label{eq:ratio}$$</div>
+      <p>所以不必分别估计两个 score，直接估计密度比就行。密度比可以用分类来估计：把数据样本标为 \(y=1\)、生成样本标为 \(y=0\)（两类先验相同），训练一个以 \(t\) 为条件的分类器 \(c_\eta(x_t,t)\approx p(y=1\mid x_t)\)。由 Bayes 公式：</p>
+      <div class="derive">
+        <div class="eq">\(\displaystyle \frac{q_\theta(x_t)}{p_d(x_t)}=\frac{p(y=0\mid x_t)}{p(y=1\mid x_t)}=\frac{1-c^\ast(x_t,t)}{c^\ast(x_t,t)}\)</div>
+        <div class="why">Bayes 公式，先验相同时消掉</div>
+        <div class="eq">\(\displaystyle \nabla_{x_t}\log\frac{q_\theta}{p_d}=\nabla_{x_t}\,\mathrm{logit}\big(1-c^\ast(x_t,t)\big)\)</div>
+        <div class="why">对数比就是 logit</div>
+      </div>
+      <p>代回式 (1)，生成器的梯度变成</p>
+      <div class="display">$$\nabla_\theta\,\mathrm{DiKL}\approx\sum_t w(t)\int q_\theta(x_t)\,\nabla_{x_t}\mathrm{logit}\big(1-c_\eta(x_t,t)\big)\,\frac{\partial x_t}{\partial\theta}\,\mathrm dx_t. \tag{3}$$</div>
+      <p>一个密度比网络（大约是 score 网络的一半大）同时取代了老师和学生两个 score 网络，两种偏差合成了一种。论文在二维高斯混合上验证了梯度偏差确实更小：log-MMD −6.08（VSD −5.25），对数密度 −6.79（VSD −10.88）。</p>
+
+      <figure class="lab" data-lab="ratio">
+        <figcaption>一维例子：数据是两个高斯团，生成器是一个高斯。分类器只用两堆样本训练（核特征上的逻辑回归），它的 logit 求导后就近似给出 \(s_q-s_p\)。把加噪水平调小，两个分布几乎不重叠，分类器很快饱和，估计变差：这就是要在多个噪声水平上估计的原因。</figcaption>
+      </figure>
+    </div>
+    <aside class="aside"><p>为什么要"扩散"（在多个噪声水平上）？图像分布集中在低维流形上，数据分布和生成分布常常不重叠，密度比没有定义；加噪后两者都有全空间的支撑，密度比才有意义。这也是 GAN 训练不稳定的老问题。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>换一个散度，就是 GAN</h2>
+      <p>有了密度比，任何基于密度比的散度都可以训练。把 logit 换成 log：</p>
+      <div class="display">$$\nabla_\theta\,\mathrm{DiJS}\approx\sum_t w(t)\int q_\theta(x_t)\,\nabla_{x_t}\log\big(1-c_\eta(x_t,t)\big)\frac{\partial x_t}{\partial\theta}\,\mathrm dx_t, \tag{4}$$</div>
+      <p>它近似最小化扩散 Jensen–Shannon 散度，对应极小极大 GAN；最大化"被判为真"的概率则对应非饱和 GAN（DiRM）。这把分数蒸馏和对抗训练放在了同一个框架里：<b>分类器就是跨噪声水平的判别器</b>。</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>CIFAR-10 无条件，一步</th><th>FID</th></tr></thead>
+        <tbody><tr><td>DiffRatio-DiRM</td><td>4.87</td></tr><tr><td>DiffRatio-DiKL</td><td>3.81</td></tr><tr><td>DiffRatio-DiJS</td><td>2.39</td></tr></tbody>
+      </table></div>
+    </div>
+    <aside class="aside"><p>DiJS 效果最好；正因为如此，主要的图像结果都用 DiJS。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>两个实用细节</h2>
+      <h3>初始化不可少</h3>
+      <p>二维问题可以从随机初始化训练，但图像上从随机初始化会模式坍缩。生成器要用预训练 score 网络初始化，并把时间输入固定在 \(t_{\text{init}}\)。论文专门分析了原因：只在 \(t_{\text{init}}\) 一个时间点上预训练、给出"不同噪声映射到不同图像"的函数层面初始化，并不足以防止坍缩，说明初始化的作用不只是提供一个好的映射。</p>
+      <h3>推理时用密度比挑样本</h3>
+      <p>训练完的分类器还有用：\(p_d(x_0)=q_\theta(x_0)\cdot\frac{c^\ast}{1-c^\ast}\)，所以可以一次生成 \(M\) 个候选，按密度比做重要性重采样，选出更像真实数据的样本，不需要外部奖励，也不增加串行计算。</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>设置</th><th>FID</th></tr></thead>
+        <tbody>
+          <tr><td>ImageNet 64，一步，DiJS</td><td>1.54</td></tr>
+          <tr><td>ImageNet 512，一步，DiJS-M</td><td>1.41</td></tr>
+          <tr><td>ImageNet 512，加推理时重采样（100 个候选）</td><td>1.32</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <aside class="aside"><p>这里的初始化发现和第 5 讲 Priming 呼应：分布层面的训练从零开始很难，需要一个好的起点。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>score 之差 = 对数密度比的梯度，可以用一个跨噪声水平的分类器估计。</span></li>
+      <li><span>一个密度比网络取代老师和学生两个 score 网络；换散度就得到 GAN 式目标，DiJS 最好。</span></li>
+      <li><span>图像上需要预训练初始化；训练好的分类器还能在推理时重采样。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

@@ -1,0 +1,107 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">分布层面从头训练 · 第 0 讲 · 导论</p>
+    <h1>推动分布，<em>而不是学轨迹</em></h1>
+    <p class="lede">flow map 一线要求网络逐点复现 ODE 的轨迹。这一支只要求一件事：生成样本的分布等于数据分布。这一讲讲清这个视角带来的统一训练形式，以及它为什么离不开"排斥"。</p>
+    <div class="byline"><span>前置 <b>Flow map 分支导论</b></span><span>实验 <b>1 个</b></span></div>
+  </div>
+  <aside class="aside">
+    <p>这一支在 2026 年拿下了 ImageNet 256 一步生成的最好成绩：Drifting 1.54、W-Flow 1.29、Priming 1.19。</p>
+  </aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>换一个视角</h2>
+      <p>一步生成器就是一个映射 \(f_\theta\)：输入噪声 \(\epsilon\sim p_\epsilon\)，输出样本 \(x=f_\theta(\epsilon)\)。输出的分布叫推前分布：</p>
+      <div class="display">$$q_\theta=f_{\theta\#}\,p_\epsilon,\qquad \text{目标：}\ q_\theta\approx p_{\text{data}}. \tag{1}\label{eq:push}$$</div>
+      <p>flow map 方法规定了 \(f_\theta\) <b>必须是哪一个</b>映射：概率流 ODE 的终点映射 \(X_{1\to0}\)。分布层面的方法只要求式 \eqref{eq:push} 成立，任何一个把噪声推成数据分布的映射都可以。</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th></th><th>flow map 分支</th><th>分布层面分支</th></tr></thead>
+        <tbody>
+          <tr><td>监督的是什么</td><td>每个 \(z_t\) 跳到哪里（逐点）</td><td>整体分布对不对</td></tr>
+          <tr><td>目标是否唯一</td><td>唯一（ODE 终点）</td><td>不唯一（任何正确的推前映射）</td></tr>
+          <tr><td>能否多步采样</td><td>能，步数随意</td><td>天然只有一步（Priming 另做了扩展）</td></tr>
+          <tr><td>损失需要什么</td><td>速度、方程残差</td><td>一批样本之间的比较</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <aside class="aside"><p>GAN 也是这个视角：判别器衡量分布差异。这一支的方法可以看作"不用判别器的 GAN"，用核、最优传输或密度比来衡量差异。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>训练时让样本"漂移"</h2>
+      <p>Drifting 一文提出了一个很有启发的看法：神经网络训练本来就是迭代的。参数从 \(\theta_i\) 更新到 \(\theta_{i+1}\)，同一个噪声对应的样本就移动了一点：</p>
+      <div class="display">$$x_{i+1}=x_i+\Delta x_i,\qquad \Delta x_i=f_{\theta_{i+1}}(\epsilon)-f_{\theta_i}(\epsilon). \tag{2}$$</div>
+      <p>既然如此，就直接设计"每个样本应该往哪里移动"，即一个依赖于数据分布 \(p\) 和当前生成分布 \(q\) 的<b>漂移场</b> \(V_{p,q}(x)\)，再让网络去实现这个移动：</p>
+      <div class="display result">$$\mathcal L(\theta)=\mathbb E_\epsilon\Big\|\,f_\theta(\epsilon)-\mathrm{sg}\big(f_\theta(\epsilon)+\eta\,V_{p,q_\theta}(f_\theta(\epsilon))\big)\Big\|^2. \tag{3}\label{eq:fixed}$$</div>
+      <p>目标被 stop-gradient 固定住，所以这一步回归就是"把每个样本往 \(V\) 的方向推一小步"。损失的数值等于 \(\eta^2\,\mathbb E\|V\|^2\)：漂移为零时损失为零，此时达到平衡。</p>
+      <p>这一支的方法几乎都可以写成式 \eqref{eq:fixed}，区别只在漂移场 \(V\) 怎么定义：</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>方法</th><th>漂移场 / 分布差异</th><th>需要的东西</th></tr></thead>
+        <tbody>
+          <tr><td>IMM</td><td>MMD（成组粒子），并沿时间归纳</td><td>同组的多个样本</td></tr>
+          <tr><td>DiffRatio</td><td>扩散 KL：\(\nabla\log(q_t/p_t)\)，用分类器估计</td><td>一个密度比分类器</td></tr>
+          <tr><td>Drifting</td><td>核加权的吸引 − 排斥</td><td>一批正样本与负样本</td></tr>
+          <tr><td>W-Flow</td><td>Sinkhorn 散度的 Wasserstein 梯度流</td><td>两次熵正则 OT</td></tr>
+          <tr><td>Priming</td><td>OT 代价的"吸引 − 自排斥"代理</td><td>重建预训练</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <aside class="aside">
+      <p>和 flow map 分支的自蒸馏对照：那里的 stop-gradient 目标来自方程；这里的目标来自"当前样本 + 一小步漂移"。</p>
+      <p>W-Flow 的式 (14)、Priming 的代理损失都是式 (3) 的形式。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>为什么一定要有排斥</h2>
+      <p>最朴素的漂移场是"往附近的数据点走"，即只有吸引。它的问题是：每个样本都会跑到离自己最近的数据团，至于有多少样本挤在同一个团里、有没有团没人去，吸引项完全不管。结果是<b>模式坍缩</b>。</p>
+      <p>解决办法是加一个依赖于生成分布自身的项：生成样本之间互相排斥，挤在一起的样本会被推开，去填补没被占据的区域。几乎所有方法的漂移场都可以拆成</p>
+      <div class="display">$$V_{p,q}(x)=\class{ta}{\underbrace{A_p(x)}_{\text{被数据吸引}}}-\class{tb}{\underbrace{R_q(x)}_{\text{被自己排斥}}}. \tag{4}\label{eq:ar}$$</div>
+      <p>平衡条件也就清楚了：当 \(q=p\) 时，吸引和排斥恰好抵消。Drifting 把它写成反对称性 \(V_{p,q}=-V_{q,p}\)，从而 \(q=p\Rightarrow V=0\)。</p>
+
+      <figure class="lab" data-lab="particles" data-fields="drift,attract,mmd,sinkhorn" data-offset="3">
+        <figcaption>把生成样本当作粒子，按式 (3) 的理想极限一步步移动。初始粒子在离数据较远的地方。比较几种漂移场：<b>只有吸引</b>会挤进少数几个模式；<b>Drifting</b> 有排斥，最终覆盖全部模式；<b>MMD</b> 在分布相距远时几乎推不动；<b>Sinkhorn</b> 最快。点"开始"运行。</figcaption>
+      </figure>
+    </div>
+    <aside class="aside">
+      <p>粒子模拟对应"网络无限灵活"的情形：网络输出就是这些粒子。真实训练中网络的结构还会带来额外的正则或困难，例如 Priming 讨论的 Jacobian 对齐。</p>
+      <p>Sinkhorn 的单个粒子速度有随机抖动（自传输项每步重新随机配对），但分布已经对上：看能量距离。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>共同的工程要素</h2>
+      <ul class="plain">
+        <li><b>批内粒子</b>：漂移场靠一批生成样本和一批数据样本估计。条件生成时要按类别成组（每类若干生成样本、若干正样本），批的组织方式直接影响效果。</li>
+        <li><b>特征空间</b>：在像素或 VAE 潜空间里，欧氏距离不反映语义，核权重和 OT 代价都不可靠。Drifting、W-Flow、Priming 都在预训练编码器（MAE、MoCo、ConvNeXt 等）的特征上计算漂移，编码器只在训练时使用。</li>
+        <li><b>CFG 在训练时完成</b>：把无条件数据混进"负样本"，相当于多一份排斥，结果近似条件与无条件分布的线性组合；推理仍是一步。</li>
+        <li><b>多样性从哪来</b>：Priming 发现，Drifting 和 W-Flow 都给输入加了 StyleGAN 式的风格嵌入；固定风格嵌入后，不同噪声生成的图差别很小，说明多样性很大程度上来自它。</li>
+      </ul>
+    </div>
+    <aside class="aside"><p>对特征编码器的依赖是这一支最常被质疑的地方：如果评测指标（FID 用 Inception 特征）和训练用的特征太接近，可能在"优化指标"而不是"优化分布"。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>分布层面的方法只要求推前分布等于数据分布，不规定具体映射。</span></li>
+      <li><span>统一形式：回归到"当前样本 + 一小步漂移"，损失等于漂移的平方范数；方法的区别在漂移场。</span></li>
+      <li><span>漂移场要有吸引也要有排斥，否则会模式坍缩；平衡时两者抵消。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

@@ -1,0 +1,108 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">分布层面从头训练 · 第 1 讲 · ICML 2025</p>
+    <h1>Inductive Moment Matching：<em>用归纳匹配分布</em></h1>
+    <p class="lede">IMM 学一个从时间 \(t\) 跳到 \(s\) 的一步采样器，但不要求逐点正确，只要求跳过去之后的分布对。它用 MMD 在成组样本上比较分布，并用"从稍早的时间归纳到当前时间"的方式训练。一致性模型是它的单粒子特例。</p>
+    <div class="byline"><span>作者 <b>Zhou, Ermon, Song</b>（Luma AI）</span><span>arXiv <b><a href="https://arxiv.org/abs/2503.07565" target="_blank" rel="noopener">2503.07565</a></b></span><span>ImageNet 256 <b>1 步 7.77 · 8 步 1.99</b></span></div>
+    <div class="tagrow"><span>MMD</span><span>成组粒子</span><span>归纳训练</span><span>从头训练</span></div>
+  </div>
+  <aside class="aside"><p><b>原文记号</b></p><p>\(x\sim q(x)\) 为数据，\(\epsilon\sim p(\epsilon)\) 为先验；\(t\) 越大越接近噪声，模型从 \(t\) 跳到 \(s\le t\)。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>在解决什么问题</h2>
+      <p>一致性模型训练不稳定，需要精心设计的步长课程。IMM 的出发点是：一致性模型只做了逐样本的比较，统计效率很低；如果把比较换成真正的分布比较，训练会稳定得多。同时保留"从任意 \(t\) 跳到任意 \(s\)"的能力，支持一步和少步。</p>
+    </div>
+    <aside class="aside"><p>IMM 介于两条分支之间：它学的是双时间跳跃（像 flow map），监督却是分布层面的（MMD）。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>模型：保持边缘分布的插值</h2>
+      <p>IMM 先定义一种"广义插值"：给定数据 \(x\) 和 \(x_t\)，在中间时间 \(s\) 取</p>
+      <div class="display">$$q_{s|t}(x_s\mid x,x_t)=\mathcal N\big(I_{s|t}(x,x_t),\ \gamma_{s|t}^2 I\big), \tag{1}$$</div>
+      <p>并要求它<b>保持边缘分布</b>：用 \(x\sim q_t(x\mid x_t)\)、\(x_t\sim q_t\) 生成的 \(x_s\)，分布恰好是 \(q_s\)。一个充分条件是自洽性（先插值到 \(r\) 再插值到 \(s\)，与直接插值到 \(s\) 同分布）。论文证明 <b>DDIM 就是这样一种确定性的自洽插值</b>：</p>
+      <div class="display">$$\mathrm{DDIM}(x_t,x,s,t)=\Big(\alpha_s-\frac{\sigma_s}{\sigma_t}\alpha_t\Big)x+\frac{\sigma_s}{\sigma_t}x_t. \tag{2}$$</div>
+      <p>模型把式中的 \(x\) 换成网络的估计，于是有确定性的一步采样器 \(g_\theta(x_t,s,t)\)，它诱导的分布记为 \(p^\theta_{s|t}(x_s)\)。目标是 \(p^\theta_{s|t}=q_s\)。</p>
+    </div>
+    <aside class="aside"><p>DDIM 在这里不是采样算法，而是"在 \(x\) 与 \(x_t\) 之间插值"的一种具体方式。确定性插值意味着存在确定性的最优采样器。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>归纳式训练</h2>
+      <p>直接最小化 \(\mathrm{MMD}(q_s,p^\theta_{s|t})\) 很难：\(t\) 离 \(s\) 远时，输入分布离目标太远。但有两个事实可以利用：</p>
+      <ul class="plain">
+        <li><b>边界条件</b>：无论 \(\theta\) 是什么，\(p^\theta_{s|s}=q_s\)；所以 \(t\) 靠近 \(s\) 时 \(p^\theta_{s|t}\) 自然接近目标；</li>
+        <li><b>连续性</b>：对接近 \(t\) 的 \(r\lt t\)，\(p^\theta_{s|t}\approx p^\theta_{s|r}\)。</li>
+      </ul>
+      <p>于是用上一轮参数在 \(r=r(s,t)\) 处的分布，作为这一轮在 \(t\) 处的目标：</p>
+      <div class="display result">$$\mathcal L(\theta_n)=\mathbb E_{s,t}\Big[w(s,t)\,\mathrm{MMD}^2\big(\,p^{\theta_{n-1}}_{s|r}(x_s),\ p^{\theta_n}_{s|t}(x_s)\big)\Big]. \tag{3}\label{eq:imm}$$</div>
+      <p>正确性从 \(s\) 附近一步步"归纳"到更远的 \(t\)，就像数学归纳法。定理保证：在无限数据和容量下，\(\lim_{n\to\infty}\mathrm{MMD}^2(q_s,p^{\theta_n^\ast}_{s|t})=0\)。</p>
+
+      <h3>MMD 怎么在成组样本上算</h3>
+      <p>把一个批次分成若干组，每组 \(M\) 个样本共享同一组时间 \((r,s,t)\)。组内两两计算核函数，损失可以写成（见 ESC 附录对 IMM 的整理）：</p>
+      <div class="display">$$k(z_{t},z'_{t})+k(z_{r},z'_{r})-k(z_{t},z'_{r})-k(z'_{t},z_{r}),$$</div>
+      <p>其中 \(z_t\) 是从 \(t\) 跳过来的样本，\(z_r\) 是用 stop-gradient 从 \(r\) 跳过来的样本。<span class="hl-b">同组样本之间相互排斥</span>，<span class="hl-a">跨组样本相互吸引</span>，既保证多样性又保证对齐。核函数用 RBF 或 Laplace 等能匹配所有阶矩的核。</p>
+    </div>
+    <aside class="aside">
+      <p>\(r(s,t)\) 是从 \(t\) 往 \(s\) 方向的一个有限减量，越训练越小。论文消融了四种选取方式。</p>
+      <p>和导论的式 (4) 对照：这正是"吸引 − 排斥"结构。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>一致性模型是单粒子特例</h2>
+      <div class="thm">
+        <div class="thm-label">引理 <i>（CM 是 IMM 的单粒子估计）</i></div>
+        <p>取 \(x_t=x_t'\)、\(x_r=x_r'\)（每组只有一个粒子），核取能量核 \(k(x,y)=-\|x-y\|^2\)，\(s\) 取很小的常数，IMM 的损失退化为 \(\ell_2\) 一致性损失 \(\mathbb E\big[w(t)\,\|g_\theta(x_t,t)-g_{\theta^-}(x_r,r)\|^2\big]\)。</p>
+      </div>
+      <p>这说明一致性模型有两个"缺陷"：单粒子估计<b>丢掉了排斥项</b>；能量核<b>只匹配一阶矩</b>。论文认为这是 CM 训练不稳定的重要原因。顺带还解释了 iCT 的经验：iCT 用的伪 Huber 损失 \(c-\sqrt{\|x-y\|^2+c^2}\) 是条件正定核，能匹配所有阶矩，所以效果更好。</p>
+
+      <figure class="lab" data-lab="moments">
+        <figcaption>目标是六个高斯团。当模型分布"全部塌到均值"时，<b>一阶矩差几乎为 0</b>，只看均值的目标察觉不到任何问题；MMD 用到所有阶的矩，明显不为 0。把每组粒子数调到 1，MMD 估计中的同组排斥项就消失了。</figcaption>
+      </figure>
+    </div>
+    <aside class="aside"><p>这里"全部塌到均值"正是导论里说的直接回归的结果；只匹配均值的目标对它毫无惩罚。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">5</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>ImageNet 256（XL/2，从头训练）</th><th>1 步</th><th>2 步</th><th>4 步</th><th>8 步</th></tr></thead>
+        <tbody>
+          <tr><td>IMM，\(w=1.25\)</td><td>7.77</td><td>5.33</td><td>3.66</td><td>2.77</td></tr>
+          <tr><td>IMM，\(w=1.5\)</td><td>8.05</td><td>3.99</td><td>2.51</td><td>1.99</td></tr>
+          <tr><td>对照：iCT</td><td>34.24</td><td>20.3</td><td>—</td><td>—</td></tr>
+          <tr><td>对照：Shortcut</td><td>10.60</td><td>—</td><td>7.80</td><td>—</td></tr>
+        </tbody>
+      </table></div>
+      <p>CIFAR-10 上两步 FID 1.98。训练稳定：一致性模型在 Fourier 嵌入下会不稳定，IMM 不会。组内粒子数 \(M\) 越大，MMD 估计越准，但在固定批大小下组数变少，收敛反而可能变慢，需要折中。</p>
+    </div>
+    <aside class="aside"><p>一步结果不如后来的方法，但它开启了"分布层面从头训练"这条路线；同团队随后提出了 TVM（flow map 分支第 6 讲）。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>学一步跳跃 \(t\to s\)，监督是分布层面的 MMD，而不是逐点一致。</span></li>
+      <li><span>归纳训练：用上一轮在稍早时间 \(r\) 的分布当目标，正确性从 \(s\) 附近逐步扩展。</span></li>
+      <li><span>一致性模型 = 单粒子 + 能量核的 IMM：没有排斥，只匹配一阶矩。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

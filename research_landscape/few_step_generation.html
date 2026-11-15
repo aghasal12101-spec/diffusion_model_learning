@@ -831,7 +831,7 @@ const BRANCHES = [
     id: "b-dist", code: "分支 5", name: "分布层面从头训练", train: "scratch",
     core: "不学轨迹：直接让生成器 G(z) 的推前分布逼近 p<sub>data</sub>，用 MMD / 漂移场 / Wasserstein 梯度流提供更新方向",
     idea: "2026 年最活跃的方向，也是目前 ImageNet 一步生成的 SOTA 所在。IMM 用矩匹配统一了 CM；Drifting 在训练过程中让推前分布\"漂移\"到数据分布；W-Flow 用 Sinkhorn 散度的 Wasserstein 梯度流，再把整个演化压缩成一步；Priming 认为连 flow map 都不需要。",
-    learned: "思路接近你学过的 DSB：都是在分布空间里构造一条从先验到数据的演化，只是这里最后把演化\"压\"进一个一步生成器。",
+    learned: "思路接近你学过的 DSB：都是在分布空间里构造一条从先验到数据的演化，只是这里最后把演化\"压\"进一个一步生成器。<br><a href=\"https://claude.ai/artifact/PTpfwyMFCDrk6fJYYKxEuh#dist-intro\" target=\"_blank\" rel=\"noopener\">打开这个分支的逐篇精读讲义（含交互实验）→</a>",
     open: ["是否能扩展到文生图、视频", "粒子 / 批内估计带来的批大小依赖", "和轨迹方法相比，失去了多步采样提升质量的能力"]
   },
   {

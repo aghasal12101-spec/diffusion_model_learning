@@ -1,4 +1,4 @@
-<title>Flow Map 精读讲义</title>
+<title>少步生成精读讲义</title>
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -67,6 +67,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
   }
   .rail-title { font-family: var(--serif-cn); font-weight: 700; font-size: 19px; line-height: 1.35; margin-bottom: 6px; }
   .rail-sub { font-size: 12px; color: var(--muted); line-height: 1.5; margin-bottom: 22px; }
+  .rail-branch { font-family: var(--serif-cn); font-size: 15px; font-weight: 600; color: var(--ink); margin: 26px 0 0; padding-top: 14px; border-top: 1px solid var(--rule); }
+  .rail-branch:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
   .rail-group { font-size: 11px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin: 18px 0 6px; }
   .rail a { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 2px; padding: 5px 8px; border-left: 2px solid transparent; color: var(--ink); text-decoration: none; font-size: 13.5px; line-height: 1.45; }
   .rail a .n { font-family: var(--serif); font-style: italic; color: var(--muted); }
@@ -203,6 +205,12 @@ figure.lab { margin: 32px 0; padding: 18px 0 16px; border-top: 1px solid var(--r
 figure.lab figcaption { margin-top: 14px; font-size: 13px; line-height: 1.65; color: var(--muted); max-width: 46em; }
 figure.lab figcaption b { color: var(--ink); font-weight: 600; }
 
+.lab-single { max-width: 420px; }
+.lab-panel { min-width: 0; }
+.lab-hist { margin-top: 10px; }
+.lab-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+.lab-btn { font: inherit; font-size: 13px; padding: 5px 12px; border: 1px solid var(--rule); border-radius: 4px; background: transparent; color: var(--ink); cursor: pointer; }
+.lab-btn:hover { border-color: var(--accent); color: var(--accent); }
 .loading { font-family: var(--sans); font-size: 14px; color: var(--muted); padding: 80px 0; }
 
 @media (max-width: 860px) {
@@ -221,14 +229,14 @@ figure.lab figcaption b { color: var(--ink); font-weight: 600; }
 <div class="progress" aria-hidden="true"><span id="bar"></span></div>
 
 <nav class="rail" id="rail" aria-label="讲次目录">
-  <div class="rail-title">Flow Map 精读讲义</div>
-  <div class="rail-sub">少步生成 · flow map 分支 15 篇论文逐篇精读，配二维实验</div>
+  <div class="rail-title">少步生成精读讲义</div>
+  <div class="rail-sub">按分支逐篇精读，配二维交互实验</div>
   <div id="railList"></div>
   <div class="rail-foot">记号：t=1 是噪声，t=0 是数据；X<sub>t→r</sub> 从 t 跳到 r（r &lt; t）。<br>配套：<a href="https://claude.ai/artifact/PvYTjehMnAjN9R3ShiJ5x5" target="_blank" rel="noopener">少步生成研究地图</a></div>
 </nav>
 
 <div class="topnav">
-  <b>Flow Map 精读讲义</b>
+  <b>少步生成精读讲义</b>
   <select id="chSelect" aria-label="选择讲次"></select>
 </div>
 
@@ -246,25 +254,37 @@ window.MathJax = {
 </script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg-full.min.js" async></script>
 <script src="flowmap/lab.js" charset="utf-8"></script>
+<script src="flowmap/lab_dist.js" charset="utf-8"></script>
 <script src="flowmap/chapters.js" charset="utf-8"></script>
 <script>
 (function () {
-  const CH = [
-    ["导论", [["intro", "为什么要学流映射"]]],
-    ["奠基", [["fmm", "Flow Map Matching"], ["shortcut", "Shortcut Models"], ["meanflow", "MeanFlow"], ["selfdistill", "自蒸馏框架"], ["ayf", "Align Your Flow"], ["tvm", "Terminal Velocity Matching"]]],
-    ["修补 MeanFlow", [["imf", "Improved MeanFlow"], ["pmf", "Pixel MeanFlow"], ["mfvar", "MeanFlow 方差削减"], ["esc", "ESC"], ["temf", "TE-MeanFlow"]]],
-    ["去掉 JVP 与扩展", [["soflow", "SoFlow"], ["emf", "Euler Mean Flows"], ["cumflow", "Cumulative Flow Maps"], ["otnfm", "OT-NFM"]]],
-    ["收束", [["summary", "总结：一张对照表"]]]
+  const BR = [
+    ["Flow map 分支", [
+      ["导论", [["intro", "为什么要学流映射"]]],
+      ["奠基", [["fmm", "Flow Map Matching"], ["shortcut", "Shortcut Models"], ["meanflow", "MeanFlow"], ["selfdistill", "自蒸馏框架"], ["ayf", "Align Your Flow"], ["tvm", "Terminal Velocity Matching"]]],
+      ["修补 MeanFlow", [["imf", "Improved MeanFlow"], ["pmf", "Pixel MeanFlow"], ["mfvar", "MeanFlow 方差削减"], ["esc", "ESC"], ["temf", "TE-MeanFlow"]]],
+      ["去掉 JVP 与扩展", [["soflow", "SoFlow"], ["emf", "Euler Mean Flows"], ["cumflow", "Cumulative Flow Maps"], ["otnfm", "OT-NFM"]]],
+      ["收束", [["summary", "总结：一张对照表"]]]
+    ]],
+    ["分布层面从头训练", [
+      ["导论", [["dist-intro", "推动分布，而不是学轨迹"]]],
+      ["方法", [["imm", "Inductive Moment Matching"], ["diffratio", "DiffRatio"], ["drifting", "Drifting Models"], ["wflow", "W-Flow"], ["priming", "Priming Models"]]],
+      ["收束", [["dist-summary", "总结：分布层面 vs 流映射"]]]
+    ]]
   ];
-  const FLAT = []; CH.forEach(([g, list]) => list.forEach(([id, name]) => FLAT.push({ id, name, group: g })));
+  const FLAT = [];
+  BR.forEach(([bname, groups]) => { let n = 0; groups.forEach(([g, list]) => list.forEach(([id, name]) => FLAT.push({ id, name, group: g, branch: bname, n: n++ }))); });
   const railList = document.getElementById("railList"), sel = document.getElementById("chSelect");
-  CH.forEach(([g, list]) => {
-    railList.insertAdjacentHTML("beforeend", `<div class="rail-group">${g}</div>`);
-    const og = document.createElement("optgroup"); og.label = g; sel.appendChild(og);
-    list.forEach(([id, name]) => {
-      const i = FLAT.findIndex(c => c.id === id);
-      railList.insertAdjacentHTML("beforeend", `<a href="#${id}" data-id="${id}"><span class="n">${i}</span><span>${name}</span></a>`);
-      const o = document.createElement("option"); o.value = id; o.textContent = `${i} · ${name}`; og.appendChild(o);
+  BR.forEach(([bname, groups]) => {
+    railList.insertAdjacentHTML("beforeend", `<div class="rail-branch">${bname}</div>`);
+    groups.forEach(([g, list]) => {
+      railList.insertAdjacentHTML("beforeend", `<div class="rail-group">${g}</div>`);
+      const og = document.createElement("optgroup"); og.label = `${bname} · ${g}`; sel.appendChild(og);
+      list.forEach(([id, name]) => {
+        const c = FLAT.find(x => x.id === id);
+        railList.insertAdjacentHTML("beforeend", `<a href="#${id}" data-id="${id}"><span class="n">${c.n}</span><span>${name}</span></a>`);
+        const o = document.createElement("option"); o.value = id; o.textContent = `${c.n} · ${name}`; og.appendChild(o);
+      });
     });
   });
   sel.addEventListener("change", () => { location.hash = sel.value; });
@@ -296,13 +316,13 @@ window.MathJax = {
     if (current !== id) return;
     const prev = FLAT[idx - 1], next = FLAT[idx + 1];
     root.innerHTML = html + `<nav class="pager" aria-label="翻页">
-      ${prev ? `<a class="prev" href="#${prev.id}"><span>← 上一讲 · 第 ${idx - 1} 讲</span><b>${prev.name}</b></a>` : "<span></span>"}
-      ${next ? `<a class="next" href="#${next.id}"><span>下一讲 · 第 ${idx + 1} 讲 →</span><b>${next.name}</b></a>` : "<span></span>"}
+      ${prev ? `<a class="prev" href="#${prev.id}"><span>← 上一讲 · ${prev.branch} 第 ${prev.n} 讲</span><b>${prev.name}</b></a>` : "<span></span>"}
+      ${next ? `<a class="next" href="#${next.id}"><span>下一讲 · ${next.branch} 第 ${next.n} 讲 →</span><b>${next.name}</b></a>` : "<span></span>"}
     </nav><footer class="foot">记号统一为：z<sub>t</sub> = (1−t)x + tε，t=1 为噪声、t=0 为数据；各论文原始记号的差别在边注里说明。实验均为二维高斯混合上的精确计算。</footer>`;
     window.scrollTo(0, 0);
     await typeset(root);
     if (window.FlowLab) window.FlowLab.mountAll(root);
-    document.title = `${FLAT[idx].name} · Flow Map 精读讲义`;
+    document.title = `${FLAT[idx].name} · 少步生成精读讲义`;
   }
   function fromHash() { const id = (location.hash || "").replace("#", ""); load(FLAT.some(c => c.id === id) ? id : "intro"); }
   window.addEventListener("hashchange", fromHash);

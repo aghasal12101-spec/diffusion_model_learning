@@ -1,0 +1,92 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">分布层面从头训练 · 第 5 讲 · 2026</p>
+    <h1>Priming Models：<em>先学重建，再学分布</em></h1>
+    <p class="lede">分布层面的训练从零开始很难、很贵。Priming 只加了一个简单的第一阶段：在固定噪声水平上做去噪重建。有了这个起点，分布后训练就变得又快又稳：ImageNet 256 一步 FID 1.19，所用算力约为同等 FID 方法的十分之一。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2610.20331" target="_blank" rel="noopener">2610.20331</a></b></span><span>ImageNet 256 <b>1 步 1.19（像素空间、无 CFG）</b></span></div>
+    <div class="tagrow"><span>重建预训练</span><span>OT 后训练</span><span>特征空间</span><span>从头训练</span></div>
+  </div>
+  <aside class="aside"><p>论文标题 "Are We Overthinking One-Step Generation?" 本身就是对 flow map 一线复杂机制的质疑。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>为什么分布训练从零开始难</h2>
+      <p>Sinkhorn、MMD 这类分布目标看起来很适合一步生成，但早期的 MMD 生成器只在小数据集上成功过；GAN 能做大但对优化很敏感。Drifting 和 W-Flow 证明了在 ImageNet 上可行，代价是 L 级模型训练 1280 epoch，约 64 张 H100 三天，而且都给输入加了 StyleGAN 式的风格嵌入。</p>
+      <p>Priming 注意到：<b>固定风格嵌入后，不同高斯噪声生成的图几乎一样</b>，换风格嵌入才有多样性。也就是说，从零开始优化分布目标，网络很难自己学会把噪声的差异变成图像的差异。作者的直觉是：一开始网络对自然图像的结构一无所知，所以先让它学一个相关的能力，从带噪输入里恢复干净图像。</p>
+    </div>
+    <aside class="aside"><p>这个关于风格嵌入的观察，对理解 Drifting 和 W-Flow 的多样性来源很重要。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>两阶段配方</h2>
+      <h3>阶段一：重建预训练</h3>
+      <div class="display">$$\mathcal L_\theta=\mathbb E_{x_0,\epsilon}\big\|f_\theta(x_s,c)-x_0\big\|^2,\qquad x_s=(1-s)\,x_0+s\,\epsilon. \tag{1}$$</div>
+      <p>意外的是，噪声水平取一个固定值就够了，最简单的设定是 \(s=0.8\)。直觉：高噪声让预训练的输入接近一步生成时的纯噪声输入（\(s=1\)），同时又保留了一点干净图像的信息来引导重建。图像实验里还加了感知损失（LPIPS 和 ConvNeXt 特征上的 MSE）。</p>
+      <h3>阶段二：分布后训练</h3>
+      <p>把预训练好的 \(f_\theta\) 直接当一步生成器用：输入纯噪声，得到推前分布 \(q_\theta\)。在冻结的特征编码器 \(\phi\) 下匹配分布：</p>
+      <div class="display">$$\mathcal L_\theta=\mathcal F\big(\phi_\#q_\theta,\ \phi_\#p_{\text{data}}\big),\qquad \mathcal F(a,b)=\class{ta}{\mathcal D(a,b)}-\class{tb}{\mathcal D(a,\mathrm{sg}[a])}. \tag{2}\label{eq:surrogate}$$</div>
+      <p><span class="hl-a">第一项</span>让生成样本对齐真实样本，<span class="hl-b">第二项</span>是生成样本之间的自排斥，又是"吸引 − 排斥"的结构。\(\mathcal D\) 取 OT 代价时是 Sinkhorn 散度的代理（主要选择），取 Laplace 核时是 MMD² 的代理，甚至平均成对距离也有效。ImageNet 上用两个熵正则强度的组合 \(0.75\,\mathrm{OT}_{0.001}+0.25\,\mathrm{OT}_{0.01}\)，在 ResNet-MAE 和 ConvNeXt 特征上计算，25,000 次更新，不使用 CFG。</p>
+
+      <figure class="lab" data-lab="priming">
+        <figcaption>重建预训练学到的是 \(\mathbb E[x\mid x_s]\)；一步生成时把纯噪声当作 \(x_s\) 送进去，这就是后训练的起点。<b>\(s=1\)</b> 时输入与干净图像无关，起点塌在数据均值；<b>\(s=0.8\)</b> 时起点已经大致分布到各个模式附近。用局部的 Drifting 场后训练，前者长时间困在少数模式里，后者十步左右就对上；换成全局的 Sinkhorn 场，两者都很快。论文发现 \(s=1\) 时性能急剧下降，与这里的现象一致。</figcaption>
+      </figure>
+    </div>
+    <aside class="aside">
+      <p>式 (2) 的 stop-gradient 让第二项只对第一个参数求导，于是梯度恰好是"吸引 − 自排斥"。附录 B.1 说明了这个代理为什么在最小化一个散度。</p>
+      <p>消融（同一个 Priming-B 起点）：OT 1.38、Laplace 核 1.85、成对距离 1.95。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>为什么重建有用：Jacobian 对齐</h2>
+      <p>一步梯度下降（学习率 \(\eta\)）引起的特征变化为</p>
+      <div class="display">$$\Delta h_\theta\approx-\eta\,J_\theta J_\theta^\top v,\qquad J_\theta=\frac{\partial h_\theta}{\partial\theta}, \tag{3}$$</div>
+      <p>其中 \(v\) 是分布损失对特征的梯度。\(J_\theta J_\theta^\top\) 决定了"损失想往哪推"能在多大程度上变成"特征真的往哪动"。作者在后训练开始前测量了不同预训练时长的模型：<b>预训练越久，损失梯度越落在 \(J_\theta J_\theta^\top\) 响应强的方向上</b>，同样学习率下特征移动更大，后训练效率更高。论文图 4 显示，后训练更新次数相同时，预训练越久 FID 越低。</p>
+      <p>这是一个网络层面的机制，上面的粒子实验体现不出来（粒子相当于"任何方向都能自由移动"的理想网络）。粒子实验只能说明另一半道理：初始输出分布越接近数据，后训练越快。</p>
+    </div>
+    <aside class="aside"><p>和 DiffRatio 的初始化分析呼应：那里发现只给"好的函数映射"还不够防坍缩；这里给出了一种解释，初始化改变的是参数空间里梯度的"可达方向"。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>ImageNet 256，像素空间，一步</th><th>FID</th><th>总算力（EFLOPs）</th></tr></thead>
+        <tbody>
+          <tr><td>Priming-L，预训练 80 epoch</td><td>1.27</td><td>151.29</td></tr>
+          <tr><td>Priming-L，预训练 160 epoch</td><td>1.19</td><td>238.95</td></tr>
+        </tbody>
+      </table></div>
+      <ul class="plain">
+        <li><b>预训练设计</b>：感知监督明显有帮助；\(s\in\{0.6,\dots,1.0\}\) 中 \(s=0.8\) 最好；\(s=1\) 时输入与干净图像无关，性能急剧下降；固定 \(s\) 优于测试过的 logit-normal 分布。</li>
+        <li><b>文生图</b>：基于 MiniT2I（MM-JiT-B/16），与 MeanFlow 基线比较 GenEval 和 DPG-Bench；后训练时可以扩展到多步（在一组噪声水平上都训练"预测干净图像"）。</li>
+        <li><b>世界模型</b>：RT-1 上一步 FID 3.16，优于一步的 DriftWorld（8.99）和 32 步 flow matching（7.8），训练算力更少。</li>
+        <li><b>附录</b>：改用直接匹配特征均值和协方差的 FD-loss 后训练，FID 可以低于 1（0.94）。</li>
+      </ul>
+      <p>作者自己提出的开放问题：Priming 依赖预训练特征编码器。附录那个低于 1 的 FID，用的损失本身就和 FID 统计量非常接近，这正是"是否在优化指标"的疑问所在。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>两阶段：固定噪声水平（\(s=0.8\)）的重建预训练 + 特征空间的 OT 分布后训练。</span></li>
+      <li><span>后训练损失 \(\mathcal D(a,b)-\mathcal D(a,\mathrm{sg}[a])\) 也是"吸引 − 自排斥"。</span></li>
+      <li><span>重建预训练让损失梯度与网络 Jacobian 对齐，后训练又快又稳；一步 FID 1.19，算力约十分之一。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

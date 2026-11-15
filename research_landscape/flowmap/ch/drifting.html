@@ -1,0 +1,94 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">分布层面从头训练 · 第 3 讲 · NeurIPS 2026 Oral</p>
+    <h1>Drifting Models：<em>训练时的推前演化</em></h1>
+    <p class="lede">扩散模型在推理时一步步推动样本；Drifting 把这个演化挪到训练时。它定义一个"吸引 − 排斥"的漂移场，让网络输出不断向"输出 + 漂移"靠拢，平衡时漂移为零。推理天然一步，ImageNet 256 上 FID 1.54（潜空间）、1.61（像素空间）。</p>
+    <div class="byline"><span>作者 <b>Deng, Li, Li, Du, He</b></span><span>arXiv <b><a href="https://arxiv.org/abs/2602.04770" target="_blank" rel="noopener">2602.04770</a></b></span></div>
+    <div class="tagrow"><span>漂移场</span><span>吸引 − 排斥</span><span>特征空间</span><span>从头训练</span></div>
+  </div>
+  <aside class="aside"><p>这一讲是分支导论里"统一形式"的出处。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>漂移场与平衡</h2>
+      <p>设 \(x=f_\theta(\epsilon)\sim q\)，漂移场 \(V_{p,q}(x)\) 规定样本 \(x\) 在训练中往哪里移动：\(x_{i+1}=x_i+V_{p,q_i}(x_i)\)。最重要的要求是：分布对上时样本不再移动。论文给出一个简单的充分条件：</p>
+      <div class="thm">
+        <div class="thm-label">命题 <i>（反对称即平衡）</i></div>
+        <p>若 \(V_{p,q}(x)=-V_{q,p}(x)\) 对所有 \(x\) 成立，则 \(q=p\Rightarrow V_{p,q}\equiv0\)。</p>
+      </div>
+      <p class="proof"><span class="lead">证明.</span>\(q=p\) 时 \(V_{p,q}=V_{q,p}=-V_{p,q}\)，所以 \(V_{p,q}=0\)。<span class="qed">∎</span></p>
+      <p>反过来不一定成立：\(V=0\) 不能推出 \(q=p\)。论文对核化的漂移场给出了 \(V\approx0\Rightarrow q\approx p\) 的充分条件（附录 C.1）。</p>
+      <h3>训练目标：不动点迭代</h3>
+      <div class="display result">$$\mathcal L=\mathbb E_\epsilon\Big\|\,f_\theta(\epsilon)-\mathrm{sg}\big(f_\theta(\epsilon)+V_{p,q_\theta}(f_\theta(\epsilon))\big)\Big\|^2, \tag{1}\label{eq:drift}$$</div>
+      <p>损失的数值就是 \(\mathbb E\|V\|^2\)。stop-gradient 让目标是"上一步的状态加漂移"，和 SimSiam、一致性训练里的做法一样。</p>
+    </div>
+    <aside class="aside"><p>W-Flow（第 4 讲）指出，这里的漂移场可能在 \(q\ne p\) 时就消失，动力学会停在错误的地方；Sinkhorn 散度的速度场没有这个问题。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>吸引与排斥</h2>
+      <p>受 mean-shift 启发，定义两个场：</p>
+      <div class="display">$$\class{ta}{V^+_p(x)}=\frac{1}{Z_p}\mathbb E_p\big[k(x,y^+)(y^+-x)\big],\qquad \class{tb}{V^-_q(x)}=\frac{1}{Z_q}\mathbb E_q\big[k(x,y^-)(y^--x)\big], \tag{2}$$</div>
+      <p>其中 \(Z_p=\mathbb E_p[k(x,y^+)]\)、\(Z_q=\mathbb E_q[k(x,y^-)]\) 是归一化因子。也就是说，<span class="hl-a">\(V^+\)</span> 是"往附近真实样本的加权平均走"，<span class="hl-b">\(V^-\)</span> 是"往附近生成样本的加权平均走"。漂移场取两者之差：</p>
+      <div class="display result">$$V_{p,q}(x)=V^+_p(x)-V^-_q(x)=\frac{1}{Z_pZ_q}\mathbb E_{p,q}\Big[k(x,y^+)\,k(x,y^-)\,(y^+-y^-)\Big]. \tag{3}\label{eq:vpq}$$</div>
+      <p>显然它是反对称的。核函数取 \(k(x,y)=\exp(-\|x-y\|/\tau)\)，实现上就是以 \(-\|x-y\|/\tau\) 为 logit、对 \(y\) 做 softmax（和对比学习里的 InfoNCE 很像），再在批内对 \(x\) 额外做一次 softmax 归一化。\(y^+\) 是真实数据，\(y^-\) 是当前批的生成样本（不含自己）。</p>
+
+      <figure class="lab" data-lab="particles" data-fields="drift,attract" data-offset="2">
+        <figcaption>调节<b>吸引权重</b>和<b>排斥权重</b>：两者相等时才是反对称的漂移场。论文的消融里，默认的反对称设置 FID 8.46；吸引放大 1.5 倍变成 41.05，排斥放大 1.5 倍变成 46.28，只有吸引时是 177.14。在粒子实验里可以看到同样的现象：失衡会塌缩或者散开。</figcaption>
+      </figure>
+    </div>
+    <aside class="aside"><p>消融数字来自 B/2 模型、潜空间、训练 100 epoch 的设置。</p><p>温度 \(\tau\) 决定"附近"有多大：太小只看最近邻，太大则所有样本一视同仁。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>在特征空间里漂移</h2>
+      <p>在 VAE 潜空间里直接算距离，核权重不反映语义。论文把式 \eqref{eq:drift} 搬到预训练编码器 \(\phi\) 的特征空间，并在多个尺度、多个位置的特征上求和：</p>
+      <div class="display">$$\sum_j\mathbb E\Big\|\phi_j(x)-\mathrm{sg}\big(\phi_j(x)+V(\phi_j(x))\big)\Big\|^2,\qquad x=f_\theta(\epsilon). \tag{4}$$</div>
+      <p>编码器可以是像素空间的 ResNet（MoCo、SimCLR 预训练，需要先经过 VAE 解码器），也可以是潜空间的 MAE；梯度穿过编码器和解码器回到生成器。编码器只在训练时使用，推理时仍然只有一次前向。</p>
+      <h3>CFG：从负样本入手</h3>
+      <p>把一部分无条件数据混进负样本：\(\tilde q(\cdot\mid c)=(1-\gamma)\,q_\theta(\cdot\mid c)+\gamma\,p_{\text{data}}(\cdot\mid\varnothing)\)。平衡时 \(\tilde q=p_{\text{data}}(\cdot\mid c)\)，解出</p>
+      <div class="display">$$q_\theta(\cdot\mid c)=\alpha\,p_{\text{data}}(\cdot\mid c)-(\alpha-1)\,p_{\text{data}}(\cdot\mid\varnothing),\qquad \alpha=\tfrac1{1-\gamma}, \tag{5}$$</div>
+      <p>正是 CFG 的精神。训练时随机采样 \(\alpha\) 并作为条件输入，推理时可以自由设定。</p>
+    </div>
+    <aside class="aside"><p>批的组织：每个类别独立运行一次算法，每类 \(N\) 个生成样本（负样本）和若干正样本。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>ImageNet 256，潜空间，1-NFE</th><th>模型</th><th>epoch</th><th>FID</th></tr></thead>
+        <tbody>
+          <tr><td>基线</td><td>B/2</td><td>100</td><td>3.36</td></tr>
+          <tr><td>更长训练</td><td>B/2</td><td>320</td><td>2.51</td></tr>
+          <tr><td>更长 + 调参</td><td>B/2</td><td>1280</td><td>1.75</td></tr>
+          <tr><td>更大模型</td><td>L/2</td><td>1280</td><td>1.54</td></tr>
+        </tbody>
+      </table></div>
+      <p>像素空间一步 FID 1.61。作为参照，多步的 SiT-XL/2+REPA 为 1.42。代价是算力：Priming 一文指出，L 级模型训练 1280 epoch，大约需要 64 张 H100 训练三天，而且输入加了 StyleGAN 式的风格嵌入，它是样本多样性的重要来源。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>把推前分布的演化放到训练时：回归到"输出 + 漂移"，损失就是漂移的平方范数。</span></li>
+      <li><span>漂移场 = 核加权的吸引 − 排斥，反对称保证 \(q=p\) 时漂移为零；失衡会塌缩或发散。</span></li>
+      <li><span>在预训练特征空间里计算，CFG 通过混入无条件负样本实现；一步 FID 1.54。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

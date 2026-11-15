@@ -1,0 +1,79 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">分布层面从头训练 · 第 6 讲 · 收束</p>
+    <h1>总结：<em>分布层面 vs 流映射</em></h1>
+    <p class="lede">把这一支的 5 篇放在一张表里，再和 flow map 分支逐项对照。最后列出这一支没解决的问题，以及哪些可以在小算力下动手。</p>
+    <div class="byline"><span>覆盖 <b>5 篇论文</b></span></div>
+  </div>
+  <aside class="aside"><p>FID 均为 ImageNet 256、一步生成（IMM 另列多步）；训练设置各不相同，只能作为量级参考。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>这一支的对照表</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>论文</th><th>分布差异</th><th>吸引项</th><th>排斥项</th><th>起点</th><th>一步 FID</th></tr></thead>
+        <tbody>
+          <tr><td>IMM</td><td>MMD（成组）</td><td>跨组核</td><td>同组核</td><td>从零</td><td>7.77（8 步 1.99）</td></tr>
+          <tr><td>DiffRatio</td><td>扩散 KL / JS</td><td colspan="2">由密度比分类器统一给出</td><td>预训练 score 初始化</td><td>ImageNet 64：1.54</td></tr>
+          <tr><td>Drifting</td><td>核漂移场</td><td>\(V^+_p\)</td><td>\(V^-_q\)</td><td>从零（风格嵌入）</td><td>1.54</td></tr>
+          <tr><td>W-Flow</td><td>Sinkhorn 散度</td><td>\(T_{q,p}\)</td><td>\(T_{q,q}\)（两批）</td><td>从零（风格嵌入）</td><td>1.29</td></tr>
+          <tr><td>Priming</td><td>OT 代理</td><td>\(\mathcal D(a,b)\)</td><td>\(\mathcal D(a,\mathrm{sg}[a])\)</td><td>重建预训练</td><td>1.19</td></tr>
+        </tbody>
+      </table></div>
+      <p>一条清楚的脉络：<b>IMM</b> 证明了分布层面的从头训练可行，<b>Drifting</b> 把它写成训练时的漂移、做到 SOTA，<b>W-Flow</b> 给漂移场找到有原则的来源，<b>Priming</b> 发现真正的难点在起点而不在目标。DiffRatio 从另一端出发（分数蒸馏），说明密度比、判别器和 score 差本质上是一回事。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>和 flow map 分支逐项对照</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th></th><th>flow map 分支</th><th>分布层面分支</th></tr></thead>
+        <tbody>
+          <tr><td>监督信号</td><td>方程残差（逐点）</td><td>样本集合之间的差异</td></tr>
+          <tr><td>主要难点</td><td>目标方差（JVP 切向量）、自举误差</td><td>起点、模式覆盖、对批和编码器的依赖</td></tr>
+          <tr><td>多步采样</td><td>天然支持</td><td>需要额外设计</td></tr>
+          <tr><td>外部依赖</td><td>无（自蒸馏）</td><td>预训练特征编码器</td></tr>
+          <tr><td>批大小</td><td>无特殊要求</td><td>每类需要较多样本</td></tr>
+          <tr><td>ImageNet 256 一步最好</td><td>1.72（iMF）</td><td>1.19（Priming）</td></tr>
+        </tbody>
+      </table></div>
+      <p>两者也在靠近：IMM 学的是双时间跳跃，同时用分布监督；Priming 的多步扩展本质上是在一组噪声水平上训练去噪，又回到了扩散的结构。</p>
+    </div>
+    <aside class="aside"><p>对照 flow map 分支第 16 讲的开放问题 1："flow map 还有优势吗？" 这张表给出的回答是：它的优势在多步与无外部依赖，劣势在一步质量。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>还没解决的问题</h2>
+      <ul class="plain">
+        <li><b>是在优化分布，还是在优化指标？</b>训练用的特征编码器和评测用的 Inception 特征越接近，FID 越可能被"刷"出来。Priming 附录用 FD-loss 得到低于 1 的 FID，恰好说明了这个担忧。需要更独立的评测（人评、其它特征空间、精度/召回）。</li>
+        <li><b>多样性的来源。</b>风格嵌入提供了大部分多样性，噪声本身的作用很小。为什么分布目标学不会利用噪声？这和"排斥项在高维里是否足够"有关。</li>
+        <li><b>起点为什么重要。</b>DiffRatio 和 Priming 都发现初始化不可少，并给出了不同的解释（函数映射不够、Jacobian 对齐）。系统的理论还没有。</li>
+        <li><b>规模化。</b>文生图和视频的结果还很初步，每类成组采样的做法在开放文本条件下怎么扩展也不清楚。</li>
+        <li><b>动力学的保证。</b>W-Flow 的 Sinkhorn 速度没有虚假平衡点，但有限批、熵正则、特征空间三重近似之后，还剩多少保证？</li>
+      </ul>
+      <p>适合小算力的切入点：在二维或 CIFAR-10 上，用同一个小网络比较"只吸引 / Drifting / Sinkhorn"的漂移场，以及有无重建预训练，测量模式覆盖、对批大小的敏感性，以及固定噪声或固定风格时的输出差异。本讲义的粒子实验就是这个对比的理想极限版本。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>全程小结</h2>
+    <ol>
+      <li><span>这一支只要求推前分布正确，训练形式统一为"回归到当前样本 + 一小步漂移"。</span></li>
+      <li><span>漂移场总是"吸引 − 自排斥"；方法的差别在于用核、OT 还是密度比来实现。</span></li>
+      <li><span>2026 年的 SOTA 来自这里；它的代价是对编码器、批组织和好起点的依赖。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

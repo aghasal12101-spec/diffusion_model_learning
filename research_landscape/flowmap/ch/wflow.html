@@ -1,0 +1,94 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">分布层面从头训练 · 第 4 讲 · 2026</p>
+    <h1>W-Flow：<em>有原则的漂移场</em></h1>
+    <p class="lede">Drifting 的漂移场是启发式设计的。W-Flow 先在分布空间里规定一条 Wasserstein 梯度流，能量取 Sinkhorn 散度，再让一步生成器去"压缩"这条演化。它没有虚假的平衡点，覆盖模式更好，ImageNet 256 上一步 FID 1.29。</p>
+    <div class="byline"><span>作者 <b>Han, Li, Guo, Xu, Ermon, Candès</b></span><span>arXiv <b><a href="https://arxiv.org/abs/2605.11755" target="_blank" rel="noopener">2605.11755</a></b></span></div>
+    <div class="tagrow"><span>Wasserstein 梯度流</span><span>Sinkhorn 散度</span><span>熵正则 OT</span><span>从头训练</span></div>
+  </div>
+  <aside class="aside"><p>论文提到同期的 He 等（2026）也用了 Sinkhorn 散度；W-Flow 的区别在于两批自传输估计和速度引导。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>先规定分布怎么演化</h2>
+      <p>把生成器写成一串局部传输的复合：\(f^{(k+1)}=g^{(k)}\circ f^{(k)}\)，\(g^{(k)}(x)=x+\eta V^{(k)}(x)\)。为了始终保持一步，每次迭代都训练网络去拟合更新后的映射：</p>
+      <div class="display">$$\mathcal L^{(k)}(\theta)=\mathbb E_z\big\|f_\theta(z)-g^{(k)}\circ\tilde f^{(k)}(z)\big\|^2,\qquad \tilde f^{(k)}=\mathrm{sg}(f_{\theta^{(k)}}). \tag{1}$$</div>
+      <p>这和 Drifting 的目标是同一个形式。问题在于 \(V\) 怎么选。作者的批评是：Drifting 的漂移场只保证"目标分布是平衡点"，反过来不成立；训练中看到 \(V\to0\) 并不代表 \(q\to p\)，中间的演化也缺少刻画。</p>
+      <p>W-Flow 的做法是先在连续时间里规定分布的演化：<b>沿某个能量泛函 \(\mathcal F(q)\) 的 Wasserstein 梯度流</b>，速度场为 \(V_t=-\nabla\frac{\delta\mathcal F}{\delta q}(q_t)\)，再离散化。</p>
+    </div>
+    <aside class="aside"><p>Wasserstein 梯度流：在概率分布空间里，按 \(W_2\) 几何做"最速下降"。单个粒子沿 \(-\nabla\frac{\delta\mathcal F}{\delta q}\) 移动。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>选哪个能量</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>能量 \(\mathcal F(q)\)</th><th>速度场 \(V(x)\)</th><th>问题</th></tr></thead>
+        <tbody>
+          <tr><td>\(\tfrac12\mathrm{MMD}^2(q,p)\)</td><td>\(\int\nabla_xk(x,y)p(\mathrm dy)-\int\nabla_xk(x,y)q(\mathrm dy)\)</td><td>分布相距远时核值很小，梯度消失</td></tr>
+          <tr><td>\(D_{\mathrm{KL}}(q\|p)\)</td><td>\(\nabla\log p(x)-\nabla\log q(x)\)</td><td>要估计 \(\nabla\log q\)，有偏且不稳定</td></tr>
+          <tr><td>Sinkhorn 散度 \(S_\varepsilon(q,p)\)</td><td>\(T^\varepsilon_{q,p}(x)-T^\varepsilon_{q,q}(x)\)</td><td>只用样本，感知全局差异</td></tr>
+        </tbody>
+      </table></div>
+      <p>Sinkhorn 散度由熵正则 OT 去偏得到：</p>
+      <div class="display">$$S_\varepsilon(q,p)=\mathrm{OT}_\varepsilon(q,p)-\tfrac12\mathrm{OT}_\varepsilon(q,q)-\tfrac12\mathrm{OT}_\varepsilon(p,p), \tag{2}$$</div>
+      <p>其中 \(\mathrm{OT}_\varepsilon\) 是二次代价、带 \(\varepsilon\,D_{\mathrm{KL}}(\pi\|q\otimes p)\) 正则的最优传输。单独用 \(\mathrm{OT}_\varepsilon(q,p)\) 是有偏的（\(\mathrm{OT}_\varepsilon(p,p)\ne0\)），所以要减去自传输项。它的 Wasserstein 梯度方向是</p>
+      <div class="display result">$$V^\varepsilon_{q,p}(x)=\class{ta}{T^\varepsilon_{q,p}(x)}-\class{tb}{T^\varepsilon_{q,q}(x)},\qquad T^\varepsilon_{q,p}(x)=\int y\,\pi^\varepsilon_{q,p}(\mathrm dy\mid x). \tag{3}\label{eq:wvel}$$</div>
+      <p><span class="hl-a">\(T_{q,p}\)</span> 是 \(x\) 在"生成 → 数据"的熵正则 OT 计划下的重心映射，把样本拉向目标；<span class="hl-b">\(T_{q,q}\)</span> 是自传输的重心映射，起自排斥的作用。<b>当且仅当 \(q=p\) 时 \(V\equiv0\)</b>：没有虚假的平衡点，这是相对于局部漂移场的关键优势。</p>
+
+      <figure class="lab" data-lab="particles" data-compare="mmd,sinkhorn" data-offset="3.5">
+        <figcaption>两组粒子从同一个离数据很远的位置出发，左边按 <span class="hl-a">MMD 梯度</span>移动，右边按 <span class="hl-b">Sinkhorn 速度</span>移动。MMD 的核在远处几乎为零，粒子推不动；Sinkhorn 的 OT 计划总能把每个粒子和某个数据点配对，几步之内就覆盖了所有模式。</figcaption>
+      </figure>
+    </div>
+    <aside class="aside">
+      <p>和 Drifting 对照：两者都是"吸引 − 自排斥"，区别在于 Drifting 用局部核加权，W-Flow 用全局的 OT 配对。</p>
+      <p>论文的消融（相同设置）：Drifting 漂移场 8.46、MMD 10.40、KL 10.17、Sinkhorn 7.29。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>实现：两批自传输与速度引导</h2>
+      <p>在小批量上，熵正则 OT 用 Sinkhorn 迭代求解，重心映射是 \(T(x_i)=\frac1{a_i}\sum_j\pi^\ast_{ij}y_j\)。一个细节很关键：</p>
+      <p><b>两批估计自传输。</b>如果用同一批样本估计 \(\mathrm{OT}_\varepsilon(q,q)\)，每个粒子都能以零代价匹配到自己，计划会过分集中在对角线上。W-Flow 再抽一批独立样本 \(\{x'_l\}\)，计算 \(\hat q\) 与 \(\hat q'\) 之间的计划。论文在学习二维高斯的例子里展示了：单批估计抓不住高斯的尾部，两批估计可以。这也去掉了 Drifting 里的"对角屏蔽"启发式。</p>
+      <p>训练损失是式 (1) 的有限样本版本：</p>
+      <div class="display">$$\mathcal L_{\text{W-Flow}}=\frac1N\sum_i\Big\|x_i-\mathrm{sg}\big(x_i+\eta\,V^\varepsilon_{\hat q_\theta,\hat p}(x_i)\big)\Big\|^2,\qquad x_i=f_\theta(z_i). \tag{4}$$</div>
+      <p>stop-gradient 让回归目标固定，既对应离散的梯度流，也避免对 OT 计划求导。</p>
+      <p><b>CFG</b>：沿用 Drifting 的思路，把无条件样本作为额外的排斥粒子，再加一个"速度引导"项。</p>
+    </div>
+    <aside class="aside"><p>在我们的粒子实验里，两批估计是每一步把粒子随机分成两半来实现的。如果固定分法，两半会互相排斥、越推越远，这正好说明自传输估计的细节有多重要。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>理论与结果</h2>
+      <p>论文证明，在适当假设下，有限样本的训练动力学收敛到连续时间的分布动力学；引用已有结果说明在高斯假设下 Sinkhorn 散度的梯度流收敛到全局最小。</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>ImageNet 256，一步</th><th>FID</th></tr></thead>
+        <tbody><tr><td>W-Flow XL</td><td>1.29</td></tr><tr><td>W-Flow L</td><td>1.35</td></tr></tbody>
+      </table></div>
+      <p>还报告了更好的模式覆盖和域迁移能力；与 FID 相近的多步扩散模型相比，采样快约 100 倍。作者把其它能量泛函和文生图列为未来工作。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>先规定分布演化（Wasserstein 梯度流），再让一步生成器压缩它。</span></li>
+      <li><span>Sinkhorn 散度的速度 = 到数据的 OT 重心映射 − 自传输重心映射；只在 \(q=p\) 时为零。</span></li>
+      <li><span>两批估计自传输，避免自匹配；一步 FID 1.29。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

@@ -13,7 +13,8 @@ import pathlib
 ROOT = pathlib.Path(__file__).resolve().parent.parent / "research_landscape"
 CH_DIR = ROOT / "flowmap" / "ch"
 IDS = ["intro", "fmm", "shortcut", "meanflow", "selfdistill", "ayf", "tvm", "imf", "pmf",
-       "mfvar", "esc", "temf", "soflow", "emf", "cumflow", "otnfm", "summary"]
+       "mfvar", "esc", "temf", "soflow", "emf", "cumflow", "otnfm", "summary",
+       "dist-intro", "imm", "diffratio", "drifting", "wflow", "priming", "dist-summary"]
 
 
 def script_safe(js: str) -> str:
@@ -29,10 +30,14 @@ def main():
 
     page = (ROOT / "flowmap_lectures.html").read_text(encoding="utf-8")
     lab = (ROOT / "flowmap" / "lab.js").read_text(encoding="utf-8")
+    lab_dist = (ROOT / "flowmap" / "lab_dist.js").read_text(encoding="utf-8")
     tag_lab = '<script src="flowmap/lab.js" charset="utf-8"></script>'
     tag_ch = '<script src="flowmap/chapters.js" charset="utf-8"></script>'
     assert tag_lab in page and tag_ch in page, "script tags not found in flowmap_lectures.html"
+    tag_dist = '<script src="flowmap/lab_dist.js" charset="utf-8"></script>'
+    assert tag_dist in page, "lab_dist.js tag not found"
     page = page.replace(tag_lab, "<script>\n" + script_safe(lab) + "\n</script>")
+    page = page.replace(tag_dist, "<script>\n" + script_safe(lab_dist) + "\n</script>")
     page = page.replace(tag_ch, "<script>\n" + script_safe(bundle) + "\n</script>")
     head = ('<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8">\n'
             '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">\n</head><body>\n')

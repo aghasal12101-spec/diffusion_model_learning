@@ -596,6 +596,8 @@
       });
     },
     redrawAll() { mounted.forEach(m => { try { m.redraw(); } catch (e) {} }); },
+    register(name, fn) { REG[name] = fn; },
+    ui: { rng, MODELS, ring, post, EX, sampleData, sampleZ, Plot, Chart, shell, canvas, slider, seg, legend, el, fmt, css, alpha, mix, later, norm },
     _toy: { MODELS, post, flow, V, U, jac }
   };
   const mq = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
