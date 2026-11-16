@@ -71,8 +71,16 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
   }
   .rail-title { font-family: var(--serif-cn); font-weight: 700; font-size: 19px; line-height: 1.35; margin-bottom: 6px; }
   .rail-sub { font-size: 12px; color: var(--muted); line-height: 1.5; margin-bottom: 22px; }
-  .rail-branch { font-family: var(--serif-cn); font-size: 15px; font-weight: 600; color: var(--ink); margin: 26px 0 0; padding-top: 14px; border-top: 1px solid var(--rule); }
-  .rail-branch:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
+  .rail-sec { border-top: 1px solid var(--rule); }
+  .rail-sec:last-child { border-bottom: 1px solid var(--rule); }
+  .rail-branch { width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto 12px; align-items: center; gap: 8px; padding: 11px 4px 11px 0; border: 0; background: none; cursor: pointer; text-align: left; font-family: var(--serif-cn); font-size: 15px; font-weight: 600; color: var(--ink); }
+  .rail-branch:hover { color: var(--accent); }
+  .rail-branch .cnt { font-family: var(--sans); font-size: 11.5px; font-weight: 400; color: var(--muted); }
+  .rail-branch .chev { width: 7px; height: 7px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(-45deg); transition: transform .2s ease; justify-self: center; }
+  .rail-branch[aria-expanded="true"] .chev { transform: rotate(45deg); }
+  .rail-sec.here .rail-branch { color: var(--accent); }
+  .rail-items { padding-bottom: 12px; }
+  .rail-items .rail-group:first-child { margin-top: 2px; }
   .rail-group { font-size: 11px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin: 18px 0 6px; }
   .rail a { display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 2px; padding: 5px 8px; border-left: 2px solid transparent; color: var(--ink); text-decoration: none; font-size: 13.5px; line-height: 1.45; }
   .rail a .n { font-family: var(--serif); font-style: italic; color: var(--muted); }
@@ -1490,18 +1498,30 @@ window.FLOWMAP_CHAPTERS = {"intro": "<header class=\"row cover\">\n  <div class=
   BR.forEach(([bname, groups]) => { let n = 0; groups.forEach(([g, list]) => list.forEach(([id, name]) => FLAT.push({ id, name, group: g, branch: bname, n: n++ }))); });
   const railList = document.getElementById("railList"), sel = document.getElementById("chSelect");
   BR.forEach(([bname, groups]) => {
-    railList.insertAdjacentHTML("beforeend", `<div class="rail-branch">${bname}</div>`);
+    const bi = BR.findIndex(b => b[0] === bname), total = groups.reduce((s, [, l]) => s + l.length, 0);
+    railList.insertAdjacentHTML("beforeend", `<div class="rail-sec" data-b="${bi}"><button class="rail-branch" type="button" aria-expanded="false" aria-controls="railItems${bi}"><span>${bname}</span><span class="cnt">${total} 讲</span><span class="chev" aria-hidden="true"></span></button><div class="rail-items" id="railItems${bi}" hidden></div></div>`);
+    const box = document.getElementById("railItems" + bi);
     groups.forEach(([g, list]) => {
-      railList.insertAdjacentHTML("beforeend", `<div class="rail-group">${g}</div>`);
+      box.insertAdjacentHTML("beforeend", `<div class="rail-group">${g}</div>`);
       const og = document.createElement("optgroup"); og.label = `${bname} · ${g}`; sel.appendChild(og);
       list.forEach(([id, name]) => {
         const c = FLAT.find(x => x.id === id);
-        railList.insertAdjacentHTML("beforeend", `<a href="#${id}" data-id="${id}"><span class="n">${c.n}</span><span>${name}</span></a>`);
+        box.insertAdjacentHTML("beforeend", `<a href="#${id}" data-id="${id}"><span class="n">${c.n}</span><span>${name}</span></a>`);
         const o = document.createElement("option"); o.value = id; o.textContent = `${c.n} · ${name}`; og.appendChild(o);
       });
     });
   });
   sel.addEventListener("change", () => { location.hash = sel.value; });
+  // 分支折叠：一次只展开一个分支（手风琴），切到别的分支的讲次时自动展开那个分支
+  const secs = [...railList.querySelectorAll(".rail-sec")];
+  function openBranch(bi, scroll) {
+    secs.forEach((s, k) => { const on = k === bi; s.querySelector(".rail-branch").setAttribute("aria-expanded", String(on)); s.querySelector(".rail-items").hidden = !on; });
+    if (scroll) { const a = railList.querySelector('a[aria-current="page"]'); if (a) a.scrollIntoView({ block: "nearest" }); }
+  }
+  secs.forEach((s, k) => s.querySelector(".rail-branch").addEventListener("click", e => {
+    const open = e.currentTarget.getAttribute("aria-expanded") === "true";
+    if (open) { s.querySelector(".rail-items").hidden = true; e.currentTarget.setAttribute("aria-expanded", "false"); } else openBranch(k, false);
+  }));
 
   const root = document.getElementById("chapter");
   const cache = {};
@@ -1520,6 +1540,9 @@ window.FLOWMAP_CHAPTERS = {"intro": "<header class=\"row cover\">\n  <div class=
     current = id;
     const idx = FLAT.findIndex(c => c.id === id);
     document.querySelectorAll("#railList a").forEach(a => { if (a.dataset.id === id) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); });
+    const bIdx = BR.findIndex(b => b[0] === FLAT[idx].branch);
+    secs.forEach((s, k) => s.classList.toggle("here", k === bIdx));
+    openBranch(bIdx, true);
     sel.value = id;
     root.innerHTML = `<p class="loading">正在载入讲义…</p>`;
     let html = cache[id] || (window.FLOWMAP_CHAPTERS || {})[id];
