@@ -1,0 +1,115 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">分布匹配蒸馏 · 第 1 讲 · CVPR 2024</p>
+    <h1>DMD：<em>分布匹配 + 回归</em></h1>
+    <p class="lede">DMD 第一次把"score 之差"做成了能用的一步蒸馏：一个冻结的 real 去噪器、一个在线训练的 fake 去噪器，再加一个用老师 ODE 配对数据计算的回归损失防止模式坍缩。ImageNet 64 一步 FID 2.62，文生图约 20 FPS。</p>
+    <div class="byline"><span>作者 <b>Yin, Gharbi, Zhang, Shechtman, Durand, Freeman, Park</b></span><span>arXiv <b><a href="https://arxiv.org/abs/2311.18828" target="_blank" rel="noopener">2311.18828</a></b></span><span>ImageNet 64 <b>1 步 2.62</b></span></div>
+    <div class="tagrow"><span>反向 KL</span><span>fake score</span><span>回归损失</span><span>蒸馏</span></div>
+  </div>
+  <aside class="aside"><p>出发点的一句话：我们希望产生同一个分布，但不必复现同一个映射。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>生成器与两个去噪器</h2>
+      <p>生成器 \(G_\theta\) 和老师去噪器结构相同，只是去掉了时间条件，并<b>用老师初始化</b>：\(G_\theta(z)=\mu_{\text{base}}(z,T-1)\)。也就是说，训练开始时学生输出的是"把纯噪声一步去噪"的结果，模糊、挤在均值附近。</p>
+      <p>两个去噪器都从老师初始化：real 去噪器保持冻结；fake 去噪器 \(\mu^\phi_{\text{fake}}\) 在生成样本上用标准去噪损失训练，</p>
+      <div class="display">$$\mathcal L^\phi_{\text{denoise}}=\big\|\mu^\phi_{\text{fake}}(x_t,t)-x_0\big\|^2_2,\qquad x_0=\mathrm{sg}(G_\theta(z)). \tag{1}$$</div>
+    </div>
+    <aside class="aside"><p>原文用均值预测（\(x_0\) 预测）推导，换成 \(\epsilon\) 预测只差一个变量替换。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>分布匹配梯度</h2>
+      <p>在加噪样本 \(x_t\sim q_t(x_t\mid x)=\mathcal N(\alpha_tx,\sigma_t^2I)\) 上用两个去噪器的 score，并对 \(t\sim\mathcal U(T_{\min},T_{\max})\) 取期望：</p>
+      <div class="display result">$$\nabla_\theta D_{\text{KL}}\simeq\mathbb E_{z,t,x,x_t}\Big[w_t\,\alpha_t\big(s_{\text{fake}}(x_t,t)-s_{\text{real}}(x_t,t)\big)\frac{\mathrm dG}{\mathrm d\theta}\Big]. \tag{2}\label{eq:dmd}$$</div>
+      <p>因子 \(\alpha_t\) 来自 \(\partial x_t/\partial x=\alpha_t\)。权重 \(w_t\) 用来让不同噪声水平的梯度量级一致：</p>
+      <div class="display">$$w_t=\frac{\sigma_t^2}{\alpha_t}\,\frac{CS}{\|\mu_{\text{base}}(x_t,t)-x\|_1}, \tag{3}$$</div>
+      <p>\(C,S\) 是通道数和空间位置数，所以分母是"老师去噪结果与样本的平均绝对差"。\(T_{\min}=0.02T\)、\(T_{\max}=0.98T\)，沿用 DreamFusion。CIFAR-10 上这个权重比 \(\sigma_t/\alpha_t\)、\(\sigma_t^3/\alpha_t\) 好约 0.9 FID（2.66 vs 3.60、3.71）。</p>
+      <p>论文的图 3 用二维例子说明三种目标的差别：只最大化 real score，所有样本坍缩到最近的模式；用分布匹配但不加回归，覆盖得更多，但只找到最近的模式，漏掉第二个；完整目标两个模式都能恢复。</p>
+
+      <figure class="lab" data-lab="dmd" data-init="side">
+        <figcaption>所有粒子一开始挤在一个模式上。<b>"没有 fake"</b>时粒子反而离开了原来的模式，被拉进数据中心的一团。<b>DMD</b> 在理想 score 下能把粒子推到全部六个模式：真实训练中 fake score 只是近似，这正是论文需要回归项兜底的原因。把重加噪范围改成<b>"只用低噪声"</b>，DMD 也会困在原来的模式里：低噪声下老师的后验只看见附近的模式，给不出去其它模式的方向（第 9 讲 DyMD 称之为 mode locking）。</figcaption>
+      </figure>
+    </div>
+    <aside class="aside">
+      <p>我们的粒子实验没有复现论文图 3(b) 的漏模式现象：因为这里 fake score 是精确的，高噪声处的排斥足以把粒子推散。这提示漏模式更多来自 score 的估计误差，而不是目标本身。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>回归损失</h2>
+      <p>作者给出两个需要回归项的理由：小噪声时生成样本处 \(p_{\text{real}}\) 趋于零，\(s_{\text{real}}\) 不可靠；score 对密度的缩放不变，优化可能把更多质量放在一部分模式上而不受惩罚。</p>
+      <p>做法是预先用老师的确定性 ODE 采样器生成一批（噪声，图像）配对 \(\mathcal D=\{z,y\}\)，让学生在这些噪声上复现老师的输出：</p>
+      <div class="display">$$\mathcal L_{\text{reg}}=\mathbb E_{(z,y)\sim\mathcal D}\,\ell\big(G_\theta(z),y\big),\qquad \ell=\text{LPIPS}. \tag{4}$$</div>
+      <p>CIFAR-10 用 18 步 Heun、ImageNet 用 256 步 Heun、LAION 用 50 步 PNDM 生成配对。CIFAR-10 上不到训练算力 1% 的配对数据就足够起到正则作用；换成 L2 距离 FID 2.78，与 LPIPS 的 2.66 相近。最终生成器目标为 \(D_{\text{KL}}+\lambda_{\text{reg}}\mathcal L_{\text{reg}}\)，\(\lambda_{\text{reg}}=0.25\)，两项用不同的数据流：分布匹配用无配对的新样本，回归用配对数据。</p>
+      <pre class="algo">初始化 G ← μ_real,  μ_fake ← μ_real
+while train:
+    x = G(z);  x_ref = G(z_ref)                       # z 新采样，(z_ref, y_ref) 来自配对集
+    L_G = 分布匹配(式 2, 用 x) + λ_reg · LPIPS(x_ref, y_ref)
+    更新 G
+    t ~ U(0,1);  x_t = 加噪(sg(x), t)
+    更新 μ_fake:  ‖μ_fake(x_t, t) − sg(x)‖²</pre>
+    </div>
+    <aside class="aside"><p>回归项把学生锁在老师 ODE 的映射附近，也就把学生的上限锁在了老师之下。DMD2 的第一步就是去掉它。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>带 CFG 的蒸馏</h2>
+      <p>文生图需要 CFG。DMD 的做法很简单：配对数据用带引导的老师生成；计算分布匹配梯度时，<b>real score 换成带引导的老师</b>，fake score 不变；训练时引导强度固定。</p>
+      <p>这个"只换 real score"的细节后来被 Decoupled DMD 拿出来重新审视，发现它其实是少步转换的主要动力（第 3 讲）。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">5</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>ImageNet 64，一步</th><th>FID</th></tr></thead>
+        <tbody>
+          <tr><td>Progressive Distillation</td><td>15.39</td></tr>
+          <tr><td>Diff-Instruct</td><td>5.57</td></tr>
+          <tr><td>Consistency Model</td><td>6.20</td></tr>
+          <tr><td>DMD</td><td>2.62</td></tr>
+          <tr><td>老师 EDM（512 次前向）</td><td>2.32</td></tr>
+        </tbody>
+      </table></div>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>消融</th><th>CIFAR-10</th><th>ImageNet 64</th></tr></thead>
+        <tbody>
+          <tr><td>去掉分布匹配</td><td>3.82</td><td>9.21</td></tr>
+          <tr><td>去掉回归</td><td>5.58</td><td>5.61</td></tr>
+          <tr><td>完整 DMD</td><td>2.66</td><td>2.62</td></tr>
+        </tbody>
+      </table></div>
+      <p>文生图（SD 1.5，引导强度 3）：零样本 COCO-30k FID 11.49，老师 8.78，延迟 0.09 s 对 2.59 s；72 张 A100 训练约 36 小时。引导强度 8 时 FID 14.93、CLIP 0.320，老师为 13.45、0.322。去掉回归时出现明显的模式坍缩，例如生成的车几乎都是灰色。</p>
+      <p>局限：与 100 步以上的老师相比仍有小差距；同时微调生成器和 fake 去噪器，训练显存很大。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>生成器、real、fake 三个网络都从老师初始化；fake 去噪器在线拟合学生的输出。</span></li>
+      <li><span>分布匹配梯度 = 加权的 \(s_{\text{fake}}-s_{\text{real}}\)，权重按老师去噪误差归一化。</span></li>
+      <li><span>用老师 ODE 的配对数据做 LPIPS 回归，防止模式坍缩，代价是昂贵的数据构造和受限于老师的上限。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

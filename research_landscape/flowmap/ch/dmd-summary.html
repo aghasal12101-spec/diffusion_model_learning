@@ -1,0 +1,90 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">分布匹配蒸馏 · 第 10 讲 · 收束</p>
+    <h1>总结：<em>一个梯度，四种修补</em></h1>
+    <p class="lede">这一支的所有方法都从同一个梯度出发：\(\hat x_{\text{real}}-\hat x_{\text{fake}}\)。区别在于往里加什么、改哪个噪声水平、怎么训练 fake 网络。这一讲把 9 篇放进一张表，再和前两个分支对照，最后列出还没解决的问题。</p>
+    <div class="byline"><span>覆盖 <b>9 篇论文</b></span></div>
+  </div>
+  <aside class="aside"><p>各论文的评测设置差别很大（ImageNet FID、文生图偏好分数、视频基准），表中只列各自的核心结果。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>对照表</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>论文</th><th>改了什么</th><th>解决的问题</th><th>代表结果</th></tr></thead>
+        <tbody>
+          <tr><td>DMD</td><td>score 之差 + LPIPS 回归</td><td>一步蒸馏可行；回归防坍缩</td><td>ImageNet 64 一步 2.62</td></tr>
+          <tr><td>DMD2</td><td>去回归、TTUR、GAN、backward simulation</td><td>稳定、超过老师、多步学生</td><td>ImageNet 64 一步 1.28</td></tr>
+          <tr><td>Decoupled DMD</td><td>拆成 CA + DM，解耦时间表</td><td>谁在起作用；细节与过饱和</td><td>SDXL 4 步 ImageReward 78.61</td></tr>
+          <tr><td>AMD</td><td>按奖励优势调 CA / DM 权重；fake 加权</td><td>禁区里的训练僵局</td><td>SDXL ImageReward 88.37</td></tr>
+          <tr><td>DMDR</td><td>DMD + RL 联合；奖励倾斜；冷启动</td><td>突破老师上限、防奖励投机</td><td>4 步 GenEval 超过老师</td></tr>
+          <tr><td>\(R_{\text{dm}}\)</td><td>DMD 梯度改写为策略梯度；组归一化</td><td>高噪声处估计方差；奖励融合</td><td>SD3-M 4 步 HPS 30.37</td></tr>
+          <tr><td>AdvDMD</td><td>判别器作为步级奖励</td><td>固定奖励模型被投机</td><td>SD3.5 4 步 DPG 84.65</td></tr>
+          <tr><td>Data-Forcing</td><td>老师在真实视频上算 score</td><td>视频多样性下降、过饱和</td><td>相机轨迹多样性 4.28 → 19.26</td></tr>
+          <tr><td>DyMD</td><td>自适应重加噪 + critic 加权</td><td>交互运动被抑制</td><td>R-Bench TAC 34.6 → 44.2</td></tr>
+        </tbody>
+      </table></div>
+      <p>用 AMD 的统一算子 \(\mathbf g=\mathcal H(\mathbf d_{\text{real}},\mathbf d_{\text{fake}})+\lambda\mathbf F_{\text{ext}}\) 来看，所有改进都落在四个旋钮上：</p>
+      <ul class="plain">
+        <li><b>外力</b> \(\mathbf F_{\text{ext}}\)：回归（DMD）、判别器（DMD2）、奖励（DMDR、AdvDMD）；</li>
+        <li><b>组合方式</b> \(\mathcal H\)：CA / DM 拆分（Decoupled DMD）、按样本加权（AMD）、组归一化（\(R_{\text{dm}}\)）；</li>
+        <li><b>重加噪</b> \(\mathcal F_t\)：解耦时间表（Decoupled DMD）、早期偏高噪声（DMDR）、自适应先验（DyMD）；</li>
+        <li><b>两个网络</b>：fake 多更新（DMD2）、fake 按优势 / 难度加权（AMD、DyMD）、老师 LoRA 自适应（DMDR）、老师改看真实数据（Data-Forcing）。</li>
+      </ul>
+    </div>
+    <aside class="aside"><p>本分支的四个实验分别对应：基本机制与重加噪范围（第 0、1、9 讲）、fake 跟踪（第 2 讲）、CA / DM 分工（第 3 讲）、奖励正则（第 5 讲）。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>三个分支对照</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th></th><th>flow map</th><th>分布层面从头训练</th><th>分布匹配蒸馏</th></tr></thead>
+        <tbody>
+          <tr><td>需要老师吗</td><td>不需要（自蒸馏）</td><td>不需要</td><td>需要一个强老师</td></tr>
+          <tr><td>分布差异怎么衡量</td><td>不衡量，逐点方程残差</td><td>核、OT、密度比</td><td>老师与 fake 的 score 之差</td></tr>
+          <tr><td>吸引 / 排斥</td><td>—</td><td>数据 / 生成样本自身</td><td>老师 / fake 网络</td></tr>
+          <tr><td>额外的网络</td><td>无</td><td>特征编码器（多数方法）</td><td>fake 网络，常常还有判别器</td></tr>
+          <tr><td>多样性</td><td>较好</td><td>依赖排斥与批组织</td><td>反向 KL + CFG，易下降</td></tr>
+          <tr><td>主要战场</td><td>ImageNet 从头训练</td><td>ImageNet 从头训练</td><td>大规模文生图、视频</td></tr>
+        </tbody>
+      </table></div>
+      <p>分布层面分支的 DiffRatio 和本分支最接近：两者都用 \(\nabla\log(p_{\text{fake}}/p_{\text{real}})\)，只是 DiffRatio 用一个分类器直接估比值，DMD 用两个扩散模型分别估分子分母。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>还没解决的问题</h2>
+      <ul class="plain">
+        <li><b>散度的选择。</b>反向 KL 模式寻求，前向目标（如一致性模型）细节差。rCM 组合两者，Data-Forcing 引入真实数据，DMDR 承认奖励优化有固有的多样性代价。还没有一个关于"该匹配什么散度"的原则性理论。</li>
+        <li><b>CA 为什么能做少步转换。</b>Decoupled DMD 自己也只给出了一个猜想。如果 CA 是主力，那么无 CFG 的任务（如 ImageNet 无条件）里 DMD 靠的又是什么？</li>
+        <li><b>fake 网络到底在学什么。</b>它既是"排斥项"、又是"纠错器"、还是判别器的骨干。TTUR、加权训练都在修补它的跟踪误差，但缺少对其误差如何传递到学生的分析。</li>
+        <li><b>奖励与分布的关系。</b>奖励接入后学生可以超过老师，但"超过"用的是偏好分数，而偏好分数本身可被投机。AdvDMD 用判别器代替固定奖励，判别器又能被利用吗？</li>
+        <li><b>重加噪时间表。</b>Decoupled DMD、DMDR、DyMD 各自发现时间表很关键，给出了不同的经验规则。能否从老师的后验结构（如 DyMD 的转向率）统一推出最优时间表？</li>
+        <li><b>极少步的视频。</b>Data-Forcing 和 DyMD 都指出 2 步及以下仍然很难，运动模糊或退化为静止。</li>
+      </ul>
+      <p>适合小算力的切入点：在二维或 CIFAR-10 的条件生成上，系统比较重加噪范围、fake 更新次数、CA / DM 权重对模式覆盖和"过饱和"程度的影响；或者验证 Data-Forcing 一讲最后的推导，看它和"降低老师吸引权重"是否等价。本讲义的四个实验就是这些问题的理想极限版本。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>全程小结</h2>
+    <ol>
+      <li><span>反向 KL 的梯度是老师与 fake 的 score 之差：老师吸引，fake 排斥。</span></li>
+      <li><span>实践中真正驱动少步转换的很大程度上是 CFG 增强；分布匹配负责稳定和纠错。</span></li>
+      <li><span>2025–2026 年的工作集中在三件事：接入奖励、修补多样性、设计重加噪时间表。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

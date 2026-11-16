@@ -1,0 +1,96 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">分布匹配蒸馏 · 第 7 讲 · 2026</p>
+    <h1>AdvDMD：<em>判别器当奖励模型</em></h1>
+    <p class="lede">固定的奖励模型有偏好偏差：HPS、PickScore 偏爱过亮的图像，OCR 类奖励过分强调文字，少步训练时极易被投机。DMD2 里本来就有一个判别器，它用真实图像训练、随学生在线更新。AdvDMD 直接把它当作 GRPO 的奖励，对每个中间步分别打分，不需要任何额外模型。SD3.5 上 4 步 DPG-Bench 超过 40 步原模型。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2604.28126" target="_blank" rel="noopener">2604.28126</a></b></span><span>SD3.5-M 4 步 <b>DPG 84.65（原模型 84.55）</b></span></div>
+    <div class="tagrow"><span>对抗奖励</span><span>GRPO</span><span>SDE backward simulation</span><span>解耦更新</span></div>
+  </div>
+  <aside class="aside"><p>思路来自 Adv-GRPO（判别器奖励）和 LRM（潜空间奖励模型）。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>为什么不用固定奖励</h2>
+      <p>作者先单独用 Flow-GRPO 训练 4 步模型，不加蒸馏：</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>奖励模型</th><th>步数</th><th>ClipScore</th><th>HPS</th><th>PickScore</th><th>DEQA</th></tr></thead>
+        <tbody>
+          <tr><td>原模型</td><td>40</td><td>0.389</td><td>0.282</td><td>0.223</td><td>4.14</td></tr>
+          <tr><td>HPS</td><td>4</td><td>0.369</td><td>0.324</td><td>0.223</td><td>3.91</td></tr>
+          <tr><td>PickScore</td><td>4</td><td>0.369</td><td>0.258</td><td>0.224</td><td>3.84</td></tr>
+        </tbody>
+      </table></div>
+      <p>优化哪个奖励，哪个指标就涨，其它指标都掉，生成的图像颜色鲜艳但大面积模糊。少步模型缺乏基本的生成能力，单一奖励很容易被投机；1、2 步时根本生成不出有效图像。</p>
+      <p>DMD2 的 GAN 目标恰好是一个"分布感知"的信号：判别器区分真实与生成图像，引导学生靠近真实数据分布，本身就防止坍缩和偏离流形。而且它在线更新，学生钻到哪个空子，判别器就跟到哪里。</p>
+    </div>
+    <aside class="aside"><p>为避免被投机的指标误导，论文评测时刻意不用 HPS、ClipScore 这类美学分数，只用 DPG-Bench 和 GenEval。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>从判别器到对抗奖励</h2>
+      <p>判别器工作在加噪潜变量上，以冻结的 fake 扩散模型为特征提取器，从多层特征上接 \(K\) 个独立的轻量卷积头，输出取平均：</p>
+      <div class="display">$$D_\phi(x_t,c)=\frac1K\sum_{k=1}^K\sigma\Big(h^k_\phi\big(\mu^{(i)}_{\text{fake}}(x_t,t,c)\big)\Big). \tag{1}$$</div>
+      <p>训练用标准的对抗损失 \(\mathcal L_{\text{dis}}=\mathbb E[-\log D_\phi(x_t,c)-\log(1-D_\phi(y_t,c))]\)，\(x\) 为参考图像，\(y\) 为生成图像。</p>
+      <p>以往的 GAN 损失逐点地让每个样本"骗过"判别器。AdvDMD 把它提升到组的层面：判别器的输出作为奖励。因为判别器能处理带噪输入，<b>每个中间步都有自己的奖励</b> \(R^i_t=D_\phi(x^i_t,c)\)，而不是把最终图像的奖励分给所有步。优势在每个时间步上独立地做组归一化：</p>
+      <div class="display result">$$\hat A^i_t=\frac{R(x^i_t,c)-\mathrm{mean}_j\,R(x^j_t,c)}{\mathrm{std}_j\,R(x^j_t,c)}. \tag{2}$$</div>
+    </div>
+    <aside class="aside"><p>和 \(R_{\text{dm}}\) 一讲对照：那里是把分布匹配梯度变成像素级奖励；这里是把判别器变成步级奖励。两者都把"分布信号"装进了 GRPO。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>训练流程</h2>
+      <ul class="plain">
+        <li><b>SDE backward simulation</b>：DMD 原本用 ODE 模拟得到学生的中间输入，GRPO 需要带随机性的 SDE 轨迹来探索。作者发现 DMD 换成 SDE 模拟并不掉点（DPG 0.8385 → 0.8406，略好），于是 DMD 直接复用 GRPO 采样阶段的样本，省掉重复采样。</li>
+        <li><b>解耦的更新频率</b>：训练早期奖励不可靠，判别器也需要先训练到位。所以前期多做 DMD 更新，快速建立基本的生成与判别能力，再逐步加入完整的 GRPO 更新。</li>
+        <li><b>目标</b>：fake 网络和判别器沿用 DMD2 的设置；生成器优化</li>
+      </ul>
+      <div class="display">$$\mathcal L_{\text{gen}}=\alpha\,\mathcal L_{\text{dmd}}+\gamma\,\mathcal L_{\text{gan}}+\mathcal L_{\text{grpo}},\qquad \alpha=0.1,\ \gamma=0.01. \tag{3}$$</div>
+      <p>每次生成器更新对应 5 次 fake 网络和判别器的联合更新（沿用 DMD2 的 TTUR），GRPO 组大小 32。real score 用 CFG 3.5。SD3.5 / SD3 在 8 张 H20 上训练约 18 小时，分辨率 512。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>模型</th><th>步数</th><th>DPG 总分</th><th>GenEval</th></tr></thead>
+        <tbody>
+          <tr><td>SD3.5-M 原模型（CFG 3）</td><td>40</td><td>84.55</td><td>0.69</td></tr>
+          <tr><td>DMD2（复现）</td><td>4</td><td>82.38</td><td>0.66</td></tr>
+          <tr><td>AdvDMD</td><td>4</td><td>84.65</td><td>0.70</td></tr>
+          <tr><td>DMD2（复现）</td><td>2</td><td>82.01</td><td>0.65</td></tr>
+          <tr><td>AdvDMD</td><td>2</td><td>84.11</td><td>0.67</td></tr>
+          <tr><td>SD3-M 原模型（CFG 7）</td><td>25</td><td>84.08</td><td>0.62</td></tr>
+          <tr><td>DMDR</td><td>4</td><td>—</td><td>0.64</td></tr>
+          <tr><td>AdvDMD</td><td>4</td><td>84.25</td><td>0.68</td></tr>
+        </tbody>
+      </table></div>
+      <p>Qwen-Image 上 2 步：GenEval 0.87、DPG 88.37，与 50 步原模型（0.87、88.32）持平。在判别器奖励之外再加 HPS 和 ClipScore，DPG 从 84.06 升到 84.65，GenEval 从 0.706 到 0.707，提升很小，说明判别器本身已经是一个强而稳的奖励。</p>
+      <p>局限：判别器奖励本身仍可能被利用，GAN 训练固有的不稳定性仍在。</p>
+    </div>
+    <aside class="aside"><p>和 DMDR 比：不需要外部奖励模型，也不需要单独的预蒸馏阶段。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>固定奖励在少步训练中极易被投机；在线更新、用真实数据训练的判别器是更稳的奖励。</span></li>
+      <li><span>判别器处理带噪输入，给每个中间步单独打分，优势按步做组归一化。</span></li>
+      <li><span>DMD 复用 GRPO 的 SDE 采样；前期多做 DMD 更新，等奖励可靠后再加 GRPO。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

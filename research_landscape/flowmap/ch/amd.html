@@ -1,0 +1,117 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">分布匹配蒸馏 · 第 4 讲 · 2026</p>
+    <h1>Adaptive Matching Distillation：<em>禁区与统一视角</em></h1>
+    <p class="lede">AMD 把 DMD 的参数更新换算成样本空间里的一次梯度下降：老师吸引、fake 排斥。在老师没见过的"禁区"里，吸引力不可靠、排斥力又几乎为零，训练就卡住。以往的各种改进都可以看作绕开禁区的不同策略。AMD 用奖励模型探测禁区，按样本调整两项的权重，并让 fake 网络更关注失败样本。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2602.07345" target="_blank" rel="noopener">2602.07345</a></b></span><span>SDXL <b>HPSv2 31.25 · ImageReward 88.37</b></span></div>
+    <div class="tagrow"><span>优化视角</span><span>禁区</span><span>动态权重</span><span>排斥锐化</span></div>
+  </div>
+  <aside class="aside"><p>这篇最值得读的是它的表 1：把六种 DMD 系方法放进同一个算子里比较。适合当这一支的"地图"。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>把参数更新换成样本更新</h2>
+      <div class="thm">
+        <div class="thm-label">命题 3.1 <i>（一阶近似）</i></div>
+        <p>记 \(x=G_\theta(z)\)。参数更新 \(\theta\leftarrow\theta-\eta\nabla_\theta\mathcal L_{\text{DMD}}\) 在一阶近似下，相当于在样本空间做一步梯度下降 \(x_{\text{new}}=x-\eta_{\text{eff}}\nabla_x\mathcal V_{\text{DMD}}(x)\)，其中</p>
+        <div class="display">$$\begin{aligned}\mathcal V_{\text{DMD}}(x)&=\tfrac12\underbrace{\|x-\hat x_{0,\text{real}}\|^2}_{\text{吸引}}-\tfrac12\underbrace{\|x-\hat x_{0,\text{fake}}\|^2}_{\text{排斥}}\\&=\tfrac12\|\mathbf d_{\text{real}}\|^2-\tfrac12\|\mathbf d_{\text{fake}}\|^2.\end{aligned}$$</div>
+      </div>
+      <p>\(\hat x_{0,\text{real}}\)、\(\hat x_{0,\text{fake}}\) 是两个去噪器从加噪样本 \(\mathcal F_t(x)\) 估出的干净样本，\(\mathbf d=x-\hat x_0\) 是位移。学生一边向老师的目标靠近，一边远离 fake 网络估计的区域。</p>
+      <h3>禁区</h3>
+      <p>吸引力是否可靠，取决于老师能不能从加噪样本里预测出干净目标。定义禁区为老师经验支撑之外的高能量区：</p>
+      <div class="display">$$\mathcal Z_f=\{x\mid E_{\text{real}}(x)>\gamma\},\qquad E_{\text{real}}=-\log p_{\text{real}}. \tag{1}$$</div>
+      <p>学生落在 \(\mathcal Z_f\) 里时出现"双重失效"：老师的能量面在这里破碎，\(\mathbf d_{\text{real}}\) 给出混乱的梯度；这些严重失真的样本又在学生分布的尾部，fake 网络的能量面几乎是平的，排斥力消失。拉力有噪声、推力可以忽略，优化陷入僵局。</p>
+    </div>
+    <aside class="aside">
+      <p>第 0 讲的式 (4) 就是这个势能。在那一讲的实验里，老师是精确的，所以没有禁区；真实的高维老师只在训练分布附近可靠。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>以往方法都是绕开禁区的策略</h2>
+      <p>把各种方法写成一个广义梯度算子：</p>
+      <div class="display result">$$\mathbf g=\mathcal H\big(\mathbf d_{\text{real}}(x,\mathcal F_t,\phi),\ \mathbf d_{\text{fake}}(x,\mathcal F_t,\psi)\big)+\lambda\,\mathbf F_{\text{ext}}, \tag{2}$$</div>
+      <p>\(\mathcal H\) 组合吸引与排斥，\(\mathcal F_t\) 是重加噪，\(\phi,\psi\) 是 real / fake 网络的状态，\(\mathbf F_{\text{ext}}\) 是额外的外力。标准 DMD 是 \(\mathcal H=\mathbf d_{\text{real}}-\mathbf d_{\text{fake}}\)。</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>方法</th><th>对禁区的策略</th><th>改动的是哪一部分</th></tr></thead>
+        <tbody>
+          <tr><td>DMD</td><td>静态拴住</td><td>外力 \(\mathbf F_{\text{ext}}=x-x_{gt}\)（回归项）</td></tr>
+          <tr><td>DMD2</td><td>对抗围栏</td><td>外力 \(\nabla_x\log D(x)\)（判别器）</td></tr>
+          <tr><td>Decoupled DMD</td><td>噪声重置</td><td>重加噪 \(t_\phi>t_G\)：高噪声下分布重叠，梯度覆盖恢复</td></tr>
+          <tr><td>MagicDistillation</td><td>流形收缩</td><td>老师状态 \(\phi_\theta\to\phi_{\text{fix}}\)：用 LoRA 暂时把老师拉向学生</td></tr>
+          <tr><td>DMDR</td><td>奖励引导</td><td>外力来自奖励梯度；老师也用 LoRA 拉近（DynaDG）</td></tr>
+          <tr><td>AMD</td><td>奖励引导</td><td>\(\mathcal H=\alpha\,\mathbf d_{ca}+\beta\,\mathbf d_{dm}\)；fake 损失按优势加权</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <aside class="aside"><p>按这个分类，第 9 讲 DyMD 加大重加噪的做法属于"噪声重置"，按难度给 critic 加权属于"改 fake 网络的目标"。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>AMD 的两个部件</h2>
+      <h3>按样本调整吸引与排斥</h3>
+      <p>最朴素的想法是按样本状态缩放两项：\(\alpha(\tilde a)\,\mathbf d_{\text{real}}-\beta(\tilde a)\,\mathbf d_{\text{fake}}\)。作者认为这太粗：禁区里的问题是梯度场结构失效，整体缩放会放大互相冲突的信号。于是借用 Decoupled DMD 的分解，在 CA 和 DM 两项上分别加权：</p>
+      <div class="display result">$$\mathcal H_{\text{AMD}}=\beta\cdot\underbrace{\big(\mathbf d^{\text{cond}}_{\text{real}}-\mathbf d_{\text{fake}}\big)}_{\mathbf d_{dm}}+\alpha\cdot\underbrace{(\omega-1)\big(\mathbf d^{\text{cond}}_{\text{real}}-\mathbf d^{\text{uncond}}_{\text{real}}\big)}_{\mathbf d_{ca}}. \tag{3}$$</div>
+      <p>DM 项把学生锚在数据流形上，CA 项负责语义条件。逃离禁区时要保守，优先 DM；回到安全区后再放大 CA 加速蒸馏。</p>
+      <p>禁区在高维里没法直接计算，用奖励模型当代理：假设高奖励样本大多落在老师的低能量区（论文的假设 3.3）。同一提示词生成一组样本，组内归一化得到优势</p>
+      <div class="display">$$\tilde a_i=\mathrm{clip}\Big(\frac{R(x_i)-\mu_g}{\sigma_g+\epsilon},-1,1\Big),\qquad \alpha(\tilde a_i)=1+s\,\tilde a_i,\quad \beta(\tilde a_i)=1-s\,\tilde a_i. \tag{4}$$</div>
+      <p>低优势样本（可能在禁区）DM 权重增大，主要靠回到流形；高优势样本 CA 权重增大，追求更好的保真度。</p>
+      <h3>排斥景观锐化</h3>
+      <p>上面的调整假设 fake 网络在禁区里能给出有意义的排斥，而标准 DMD 的 fake 网络是均匀地拟合学生分布，主要作用是防止坍缩。AMD 给它一个新角色：<b>纠错</b>。fake 网络的去噪损失按优势加权，失败样本权重更大：</p>
+      <div class="display">$$\mathcal L_\psi=\mathbb E\big[W(\tilde a_i)\cdot\|\epsilon-\psi(x_t,t)\|^2\big],\qquad W(\tilde a)=e^{-\tilde a}. \tag{5}$$</div>
+      <p>fake 网络于是更认真地学会"失败样本长什么样"，在那里形成陡峭的似然坡度，排斥力 \(\mathbf d_{\text{fake}}\propto\nabla\log p_{\text{fake}}\) 变大，帮学生逃出去。</p>
+    </div>
+    <aside class="aside">
+      <p>和 Decoupled DMD 的诊断实验对照：那里发现 fake 网络"学会了学生的毛病"，所以 DM 能纠正伪影；AMD 把这个效应主动放大。</p>
+      <p>论文在二维例子里展示：奖励压低某些模式时，学生会忽略老师在这些区域的吸引，只收敛到高奖励模式（图 7）。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>SDXL，COCO 10k</th><th>ImageReward</th><th>HPSv2</th></tr></thead>
+        <tbody>
+          <tr><td>PCM</td><td>64.73</td><td>30.76</td></tr>
+          <tr><td>DMD2</td><td>71.01</td><td>30.64</td></tr>
+          <tr><td>Decoupled DMD</td><td>78.61</td><td>30.34</td></tr>
+          <tr><td>AMD</td><td>88.37</td><td>31.25</td></tr>
+        </tbody>
+      </table></div>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>ImageNet 256，SiT-XL/2</th><th>FID</th><th>sFID</th><th>IS</th></tr></thead>
+        <tbody>
+          <tr><td>DMD</td><td>3.56</td><td>5.85</td><td>314.42</td></tr>
+          <tr><td>DMDR</td><td>9.63</td><td>7.35</td><td>391.79</td></tr>
+          <tr><td>AMD</td><td>3.47</td><td>5.75</td><td>316.02</td></tr>
+        </tbody>
+      </table></div>
+      <p>ImageNet 上 DMDR 用高 IS 换来了很差的 FID，作者认为这是奖励投机导致的模式坍缩；AMD 的奖励只用于调权重，FID 和 IS 都略好于 DMD。视频上以 Wan2.1-1.3B 按 LongLive 的第一阶段协议做流式生成，VBench 总分 82.21（LongLive 81.42），运动质量从 35.51 提升到 59.26，文本对齐略降，作者归因于 VideoAlign 奖励偏重动态。</p>
+      <p>局限：依赖奖励模型充当禁区的代理，权重函数的形式比较经验。</p>
+    </div>
+    <aside class="aside"><p>DMDR 和 D-DMD 的权重没有公开，论文中这两者的文生图数字引自各自原文。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>DMD 的参数更新 ≈ 样本在势能 \(\tfrac12\|\mathbf d_{\text{real}}\|^2-\tfrac12\|\mathbf d_{\text{fake}}\|^2\) 上的梯度下降。</span></li>
+      <li><span>禁区里吸引不可靠、排斥消失；回归、GAN、噪声重置、老师自适应、奖励都是绕开它的策略。</span></li>
+      <li><span>AMD：用组内奖励优势调整 CA / DM 的权重，并让 fake 网络重点学习失败样本，放大排斥。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

@@ -817,7 +817,7 @@ const BRANCHES = [
     id: "b-dmd", code: "分支 3", name: "分布匹配蒸馏", train: "distill",
     core: "∇<sub>θ</sub> KL(p<sub>fake</sub> ‖ p<sub>real</sub>) ≈ E[ (s<sub>fake</sub>(x<sub>t</sub>) − s<sub>real</sub>(x<sub>t</sub>)) · ∂x / ∂θ ]",
     idea: "用老师的 score 当真实分布、再在线训练一个 fake score 网络跟踪学生分布，二者之差就是学生的更新方向。DMD2 加入 GAN 损失后，成为工业界视频和文生图加速的主力。2025–2026 的工作集中在修复 reverse KL 带来的模式坍缩和过饱和，并把奖励接进来。",
-    learned: "和你学过的 score matching 直接相关：这里 score 被当成分布的梯度信号来用，而不是用来采样。",
+    learned: "和你学过的 score matching 直接相关：这里 score 被当成分布的梯度信号来用，而不是用来采样。<br><a href=\"https://claude.ai/artifact/PTpfwyMFCDrk6fJYYKxEuh#dmd-intro\" target=\"_blank\" rel=\"noopener\">打开这个分支的逐篇精读讲义（含交互实验）→</a>",
     open: ["多样性下降、过饱和", "Decoupled DMD 认为真正起作用的是 CFG 增强，分布匹配只是稳定器，机制仍有争议", "依赖强大的老师，上限受老师限制"]
   },
   {

@@ -14,7 +14,8 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent / "research_landscape"
 CH_DIR = ROOT / "flowmap" / "ch"
 IDS = ["intro", "fmm", "shortcut", "meanflow", "selfdistill", "ayf", "tvm", "imf", "pmf",
        "mfvar", "esc", "temf", "soflow", "emf", "cumflow", "otnfm", "summary",
-       "dist-intro", "imm", "diffratio", "drifting", "wflow", "priming", "dist-summary"]
+       "dist-intro", "imm", "diffratio", "drifting", "wflow", "priming", "dist-summary",
+       "dmd-intro", "dmd", "dmd2", "ddmd", "amd", "dmdr", "rdm", "advdmd", "dfd", "dymd", "dmd-summary"]
 
 
 def script_safe(js: str) -> str:
@@ -38,6 +39,10 @@ def main():
     assert tag_dist in page, "lab_dist.js tag not found"
     page = page.replace(tag_lab, "<script>\n" + script_safe(lab) + "\n</script>")
     page = page.replace(tag_dist, "<script>\n" + script_safe(lab_dist) + "\n</script>")
+    tag_dmd = '<script src="flowmap/lab_dmd.js" charset="utf-8"></script>'
+    assert tag_dmd in page, "lab_dmd.js tag not found"
+    lab_dmd = (ROOT / "flowmap" / "lab_dmd.js").read_text(encoding="utf-8")
+    page = page.replace(tag_dmd, "<script>\n" + script_safe(lab_dmd) + "\n</script>")
     page = page.replace(tag_ch, "<script>\n" + script_safe(bundle) + "\n</script>")
     head = ('<!doctype html>\n<html lang="zh-CN"><head><meta charset="utf-8">\n'
             '<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">\n</head><body>\n')

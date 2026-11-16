@@ -1,0 +1,125 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">分布匹配蒸馏 · 第 0 讲 · 导论</p>
+    <h1>用两个 score 之差<em>蒸馏老师</em></h1>
+    <p class="lede">这一支有一个现成的多步老师，要训练一个少步学生，只要求学生的输出分布和老师一致，不要求逐点复现老师的轨迹。关键工具是一个恒等式：两个分布 KL 散度的梯度，可以写成它们 score 之差。这一讲把这个恒等式推一遍，再说明它为什么天然是"吸引减排斥"。</p>
+    <div class="byline"><span>前置 <b>分布层面分支导论、DiffRatio</b></span><span>实验 <b>1 个</b></span></div>
+  </div>
+  <aside class="aside">
+    <p>工业界的少步模型大多出自这一支：SDXL-Lightning 之后的 DMD2 系列、Z-Image-Turbo（Decoupled DMD）、各类视频模型的 4 步版本。</p>
+  </aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>问题设定</h2>
+      <p>手里有一个训练好的扩散模型（老师），它的去噪器 \(\mu_{\text{real}}(x_t,t)\) 给出 \(\hat x_{\text{real}}\approx\mathbb E[x\mid x_t]\)。要训练一个生成器 \(G_\theta\)：输入噪声 \(z\)，一步（或几步）输出样本 \(x=G_\theta(z)\)，其分布记为 \(p_{\text{fake}}\)。目标是</p>
+      <div class="display">$$p_{\text{fake}}=G_{\theta\#}\,\mathcal N(0,I)\ \approx\ p_{\text{real}}. \tag{1}$$</div>
+      <p>和 flow map 分支的区别在于：不要求 \(G_\theta(z)\) 等于老师 ODE 从 \(z\) 出发的终点，只要求分布对。和分布层面分支（Drifting、W-Flow）的区别在于：这里不用核或 OT 比较两批样本，而是直接借用老师的 score 场。</p>
+      <p>记号沿用 DMD 原文：加噪 \(x_t=\alpha_tx+\sigma_t\epsilon\)，\(t\) 越大噪声越多。加噪后的真实分布和生成分布分别记为 \(p_{\text{real},t}\)、\(p_{\text{fake},t}\)，它们的 score 为 \(s_{\text{real}}(x_t,t)\)、\(s_{\text{fake}}(x_t,t)\)。</p>
+    </div>
+    <aside class="aside">
+      <p>Decoupled DMD 等文章用 flow matching 的记号（\(t=0\) 为纯噪声），读原文时注意方向相反。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>KL 的梯度就是 score 之差</h2>
+      <p>DMD 最小化反向 KL：</p>
+      <div class="display">$$D_{\text{KL}}(p_{\text{fake}}\,\|\,p_{\text{real}})=\mathbb E_{x\sim p_{\text{fake}}}\big[\log p_{\text{fake}}(x)-\log p_{\text{real}}(x)\big].$$</div>
+      <p>难点是 \(p_{\text{fake}}\) 本身也依赖 \(\theta\)。逐项求导：</p>
+      <div class="derive">
+        <div class="eq">\(\displaystyle \nabla_\theta\,\mathbb E_z\big[\log p^\theta_{\text{fake}}(G_\theta(z))\big]=\mathbb E_z\big[(\nabla_\theta\log p^\theta_{\text{fake}})(x)\big]+\mathbb E_z\Big[s_{\text{fake}}(x)^\top\frac{\partial G_\theta(z)}{\partial\theta}\Big]\)</div>
+        <div class="why">链式法则：一项来自密度本身随 \(\theta\) 变，一项来自样本位置随 \(\theta\) 变</div>
+        <div class="eq">\(\displaystyle \mathbb E_{x\sim p^\theta}\big[\nabla_\theta\log p^\theta(x)\big]=\int\nabla_\theta p^\theta(x)\,\mathrm dx=\nabla_\theta\!\int p^\theta=0\)</div>
+        <div class="why">score 函数恒等式：第一项为零</div>
+        <div class="eq">\(\displaystyle \nabla_\theta\,\mathbb E_z\big[\log p_{\text{real}}(G_\theta(z))\big]=\mathbb E_z\Big[s_{\text{real}}(x)^\top\frac{\partial G_\theta(z)}{\partial\theta}\Big]\)</div>
+        <div class="why">\(p_{\text{real}}\) 不依赖 \(\theta\)，只有样本位置在变</div>
+      </div>
+      <div class="display result">$$\nabla_\theta D_{\text{KL}}\big(p_{\text{fake}}\|p_{\text{real}}\big)=\mathbb E_z\Big[-\big(\class{ta}{s_{\text{real}}(x)}-\class{tb}{s_{\text{fake}}(x)}\big)^\top\frac{\partial G_\theta(z)}{\partial\theta}\Big],\quad x=G_\theta(z). \tag{2}\label{eq:grad}$$</div>
+      <p>换句话说，每个样本应该沿 \(s_{\text{real}}-s_{\text{fake}}\) 的方向移动，再通过 \(\partial G/\partial\theta\) 传给参数。这里不需要知道任何密度的值，只需要两个 score。</p>
+    </div>
+    <aside class="aside">
+      <p>这个推导和 GAN、VSD（ProlificDreamer）、Diff-Instruct 同源。Diff-Instruct 对一般的积分 KL 给出了同样的形式。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>为什么要加噪，以及 fake score 从哪来</h2>
+      <p>式 \eqref{eq:grad} 直接用在干净样本上有两个问题：生成样本处 \(p_{\text{real}}\) 可能几乎为零，score 发散；而且扩散模型只能给出<b>加噪后</b>分布的 score。解决办法是把两边都加噪，在各个噪声水平上匹配，再对 \(t\) 取期望。加噪后的分布处处有支撑、互相重叠，梯度处处有定义。</p>
+      <p>两个 score 分别来自：</p>
+      <ul class="plain">
+        <li><b>real score</b>：冻结的老师，\(s_{\text{real}}(x_t,t)=-\big(x_t-\alpha_t\mu_{\text{real}}(x_t,t)\big)/\sigma_t^2\)；</li>
+        <li><b>fake score</b>：另一个扩散模型 \(\mu_{\text{fake}}\)，从老师初始化，<b>在线地</b>用去噪损失拟合学生当前的输出 \(\mathrm{sg}(G_\theta(z))\)。学生一变，它就跟着变。</li>
+      </ul>
+      <p>把两个 score 代进去，\(x_t\) 项正好抵消，只剩两个去噪结果之差：</p>
+      <div class="display result">$$s_{\text{real}}-s_{\text{fake}}=\frac{\alpha_t}{\sigma_t^2}\big(\class{ta}{\hat x_{\text{real}}(x_t)}-\class{tb}{\hat x_{\text{fake}}(x_t)}\big). \tag{3}\label{eq:xhat}$$</div>
+      <p>这就是代码里真正算的东西。DMD2 的实现写成一个回归：</p>
+      <pre class="algo">x   = G_θ(z);  x_t = α_t·x + σ_t·ε
+g   = (x̂_fake(x_t) − x̂_real(x_t)) / mean|x − x̂_real(x_t)|   # 按噪声水平归一化
+loss_G    = ½‖x − stopgrad(x − g)‖²                       # 梯度恰好是 g·∂G/∂θ
+loss_fake = ‖μ_fake(sg(x)_t, t) − sg(x)‖²                  # fake 网络跟踪学生</pre>
+    </div>
+    <aside class="aside">
+      <p>这个"回归到 \(\mathrm{sg}(x-g)\)"的写法和分布层面分支导论的式 (3) 完全一样：当前样本加一小步漂移。DMD 的漂移场就是 \(\hat x_{\text{real}}-\hat x_{\text{fake}}\)。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>吸引与排斥</h2>
+      <p>式 \eqref{eq:xhat} 可以直接读成两股力：<span class="hl-a">\(\hat x_{\text{real}}\)</span> 把样本拉向老师认为的干净图像，<span class="hl-b">\(-\hat x_{\text{fake}}\)</span> 把样本推离"学生自己通常会生成的东西"。AMD 一文把它写成样本空间里的势能：</p>
+      <div class="display">$$\mathcal V_{\text{DMD}}(x)=\tfrac12\|x-\hat x_{\text{real}}\|^2-\tfrac12\|x-\hat x_{\text{fake}}\|^2,\qquad -\nabla_x\mathcal V_{\text{DMD}}=\hat x_{\text{real}}-\hat x_{\text{fake}}. \tag{4}$$</div>
+      <p>这和分布层面分支的"吸引 − 自排斥"是同一个结构，只是两股力都由扩散模型给出：吸引来自老师，排斥来自 fake 网络。如果没有排斥项（相当于假设 fake 分布在每个样本处是一个点），每个样本只会各自被拉向老师的去噪结果，没有任何力量让样本彼此分开，分布会塌缩。</p>
+      <p>和 DiffRatio 一讲的联系：\(s_{\text{fake}}-s_{\text{real}}=\nabla\log(p_{\text{fake},t}/p_{\text{real},t})\)，正是对数密度比的梯度。DiffRatio 用一个分类器直接估这个比值，DMD 用两个扩散模型分别估分子分母。</p>
+
+      <figure class="lab" data-lab="dmd" data-fake="none" data-init="teacher">
+        <figcaption>DMD 的生成器从老师初始化，相当于把纯噪声直接送进老师去噪，输出挤在数据均值附近。先选<b>"没有 fake"</b>运行：没有排斥项，每个粒子只被拉向老师在各个噪声水平上的去噪结果，最后停在数据中心附近的一团里，一个模式也没覆盖到。再切到<b>"DMD：老师 − fake"</b>：排斥把粒子推开，六个模式都被填上。</figcaption>
+      </figure>
+    </div>
+    <aside class="aside">
+      <p>实验里老师的 score 是解析的，fake score 用当前粒子精确计算。这是"两个 score 都完美"的理想情形；后面几讲的问题大多出在它们不完美。</p>
+      <p>"没有 fake"的更新等价于 SDS（Score Distillation Sampling）的梯度。SDS 在低引导强度下生成模糊、平均化的结果，和这里粒子停在中心一团是同一个现象。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">5</span>这一支的四条线</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>方向</th><th>论文</th><th>核心问题</th></tr></thead>
+        <tbody>
+          <tr><td>奠基</td><td>DMD、DMD2</td><td>score 之差可以蒸馏；去掉回归项后怎么保持稳定，怎么超过老师</td></tr>
+          <tr><td>重新理解机制</td><td>Decoupled DMD、AMD</td><td>真正起作用的是哪一项？训练为什么会卡住或崩溃？</td></tr>
+          <tr><td>接入奖励</td><td>DMDR、\(R_{\text{dm}}\)、AdvDMD</td><td>蒸馏和强化学习能否合并成一个阶段、互相帮忙</td></tr>
+          <tr><td>视频与多样性</td><td>Data-Forcing、DyMD</td><td>反向 KL 的模式寻求导致多样性下降、过饱和、运动被抑制</td></tr>
+        </tbody>
+      </table></div>
+      <p>一个贯穿始终的事实：DMD 最小化的是<b>反向 KL</b>。它只在学生已经覆盖的地方计算期望，学生丢掉的模式不会产生惩罚，因此天然倾向于"模式寻求"（mode-seeking）。实际使用时老师还带着 CFG，进一步把分布推向高密度区。多样性下降、过饱和是这一支反复出现的副作用。</p>
+    </div>
+    <aside class="aside"><p>对照一致性模型：它逐点回归老师的轨迹，覆盖模式但细节差；DMD 只看分布，细节好但多样性差。rCM 把两者组合起来。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>反向 KL 的梯度 = \(-(s_{\text{real}}-s_{\text{fake}})\,\partial G/\partial\theta\)，不需要密度值，只需要两个 score。</span></li>
+      <li><span>real score 来自冻结的老师，fake score 来自在线跟踪学生的扩散模型；两者之差等于两个去噪结果之差。</span></li>
+      <li><span>结构是"老师吸引、fake 排斥"；排斥项保证多样性，反向 KL 的模式寻求则是多样性问题的根源。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

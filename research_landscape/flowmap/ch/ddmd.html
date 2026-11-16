@@ -1,0 +1,116 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">分布匹配蒸馏 · 第 3 讲 · 2025</p>
+    <h1>Decoupled DMD：<em>CFG 是矛，分布匹配是盾</em></h1>
+    <p class="lede">实际好用的 DMD 有一个容易被忽略的改动：real score 用的是带 CFG 的老师。把这个改动代进梯度，DMD 拆成两项：CFG 增强（CA）和分布匹配（DM）。文生图里真正把多步模型变成少步的是 CA，DM 主要负责稳定、消除伪影。据此给两项设计不同的重加噪时间表。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2511.22677" target="_blank" rel="noopener">2511.22677</a></b></span><span>SDXL 4 步 <b>ImageReward 78.61</b></span></div>
+    <div class="tagrow"><span>CFG 增强</span><span>梯度分解</span><span>重加噪时间表</span><span>机制分析</span></div>
+  </div>
+  <aside class="aside"><p>DMDR 一文提到，Z-Image-Turbo 就是用 Decoupled-DMD 蒸馏出来的。</p><p>本讲记号沿用原文：\(t=0\) 为纯噪声、\(t=1\) 为干净数据，与前两讲相反。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>理论与实践之间的一处差异</h2>
+      <p>按理论，DMD 的 real score 应该用条件老师：</p>
+      <div class="display">$$\nabla_\theta\mathcal L_{\text{DMD-theory}}=\mathbb E\Big[-\big(s^{\text{real}}_{\text{cond}}(x_\tau)-s^{\text{fake}}_{\text{cond}}(x_\tau)\big)\frac{\partial G_\theta(z_t)}{\partial\theta}\Big]. \tag{1}$$</div>
+      <p>但这样效果很差。实际使用的版本把 \(s^{\text{real}}_{\text{cond}}\) 换成了带 CFG 的 \(s^{\text{real}}_{\text{cfg}}=s^{\text{real}}_{\text{uncond}}+\alpha\,(s^{\text{real}}_{\text{cond}}-s^{\text{real}}_{\text{uncond}})\)，\(\alpha>1\)。这个替换一直被当作实现细节。这里 \(z_t\) 是学生的输入（一步时是纯噪声，多步时由 backward simulation 得到），\(\tau\) 是重新加噪的时间。</p>
+      <h3>代进去，拆成两项</h3>
+      <div class="display result">$$\nabla_\theta\mathcal L_{\text{DMD}}=\mathbb E\Big[-\Big(\underbrace{\class{tb}{s^{\text{real}}_{\text{cond}}-s^{\text{fake}}_{\text{cond}}}}_{\text{DM：分布匹配}}+(\alpha-1)\underbrace{\class{ta}{\big(s^{\text{real}}_{\text{cond}}-s^{\text{real}}_{\text{uncond}}\big)}}_{\text{CA：CFG 增强}}\Big)\frac{\partial G_\theta(z_t)}{\partial\theta}\Big]. \tag{2}\label{eq:split}$$</div>
+      <p><span class="hl-b">DM</span> 严格对应"匹配两个分布"的理论。<span class="hl-a">CA</span> 只涉及老师，和 fake 网络无关：它把一个放大过的 CFG 信号直接当作梯度加到学生输出上。</p>
+    </div>
+    <aside class="aside"><p>\(s_{\text{cond}}-s_{\text{uncond}}=\nabla_x\log p(c\mid x_t)\)，即一个隐式分类器的梯度。CA 项就是"让样本更像条件 \(c\)、更不像别的条件"。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>消融：谁是引擎，谁是正则</h2>
+      <p>分别只用 CA、只用 DM、两者都用来训练（SDXL、Lumina 等文生图模型）：</p>
+      <ul class="plain">
+        <li><b>只用 CA</b>：转换成少步模型的效果非常好，生成内容和完整 DMD 高度相似。但不可持续：图像逐渐出现过饱和与高频噪声，生成图像的方差单调上升，最终训练崩溃。</li>
+        <li><b>只用 DM</b>：4 步时能生成还算合理的图像，但和 CA 相比差距明显（ImageReward、HPS 都更低）。</li>
+        <li><b>两者都用</b>：DM 消除了 CA 的伪影，训练可以长时间稳定，最终质量最好。</li>
+      </ul>
+      <p>结论：<b>CA 是少步转换的引擎，DM 是保证稳定的正则</b>。作者进一步验证 DM "只是一种正则"：用最简单的统计约束（让每张图的均值和方差对齐真实数据统计量的 KL 损失）也能阻止崩溃，但质量不如 DM；用 GAN 判别器也能当正则，但需要真实数据，而且 4k 步后仍然崩溃。DM 位于两者之间的最佳点：比统计约束更强，比 GAN 更稳。</p>
+
+      <figure class="lab" data-lab="cfg" data-mode="ca">
+        <figcaption>二维条件生成：条件 \(c\) 对应两个模式（颜色醒目的两团），其它四个模式属于别的条件。先看<b>"只用 CA"</b>：样本被推离其它条件，而且不会停，平均半径一路增大，很快跑出画面，对应论文里方差单调上升、最终崩溃。<b>"只用 DM"</b>精确地收敛到条件 \(c\) 的数据。<b>"CA + DM"</b>是稳定的，但平衡点在数据外侧：\(\alpha\) 越大越靠外，这是 CFG 过饱和在二维里的样子。</figcaption>
+      </figure>
+    </div>
+    <aside class="aside">
+      <p>实验只能展示"CA 会失控、DM 能稳住"这一半。论文的另一半结论（CA 是少步转换的主要动力）在二维里无法体现：这里只用 DM 也收敛得很好。那是高维图像生成里的现象。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>两项的作用机制</h2>
+      <h3>CA：在哪个噪声水平上加，就增强哪个频段</h3>
+      <p>只用 CA 训练一个一步生成器，逐步改变重加噪时间 \(\tau\) 的采样范围。\(\tau\) 限制在噪声端（如 \([0,0.05]\)）时，CA 主要增强低频信息，如色块和整体构图；范围往干净端扩展后，图像逐渐获得边缘、纹理等高频细节。只在干净端（\([0.7,1]\)）加 CA 时训练直接崩溃：低频结构还没定，高频细节没有意义。</p>
+      <p>对多步学生的推论：第 \(t\) 步的输入 \(z_t\) 已经包含了噪声水平低于 \(t\) 的信息，再在 \(\tau\lt t\) 的范围加 CA 是重复增强，容易产生伪影。所以 <b>CA 应该只作用在 \(\tau>t\)</b>，集中处理还没确定的部分。</p>
+      <h3>DM：fake 网络学会了学生的毛病</h3>
+      <p>诊断实验：只用 CA 训练，同时让一个 fake 网络旁观（照常在学生输出上训练，但不参与生成器更新）。学生输出出现棋盘格伪影时，把它加噪后送进两个网络：冻结的老师预测里没有伪影，fake 网络的预测里却保留了伪影，因为它跟踪学生分布，学会了学生的失败模式。于是 DM 梯度里伪影是一个负项，作用到学生上恰好抵消伪影。</p>
+      <p>\(\tau\) 对 DM 的意义是<b>纠正的范围</b>：\(\tau\) 大（干净）时两个 score 只在细节上有分歧；\(\tau\) 小（噪声大）时细节被抹掉，分歧落在构图和颜色这类低频要素上。后期步骤虽然主要添加细节，仍可能有过饱和这类低频问题，所以 <b>DM 应该始终覆盖全部噪声范围</b>。</p>
+    </div>
+    <aside class="aside"><p>这和第 0 讲的"排斥项"是同一件事：fake 网络代表"学生通常会生成什么"，排斥它就是把学生推离自己的毛病。AMD 把这一点推进成"让 fake 网络专门学习失败样本"。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>解耦的时间表</h2>
+      <p>给两项各自独立的重加噪时间：</p>
+      <div class="display result">$$\nabla_\theta\mathcal L_{\text{d-DMD}}=\mathbb E\Big[-\Big(\big(s^{\text{real}}_{\text{cond}}-s^{\text{fake}}_{\text{cond}}\big)(x_{\tau_{\text{DM}}})+(\alpha-1)\big(s^{\text{real}}_{\text{cond}}-s^{\text{real}}_{\text{uncond}}\big)(x_{\tau_{\text{CA}}})\Big)\frac{\partial G_\theta(z_t)}{\partial\theta}\Big]. \tag{3}$$</div>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>Lumina-Image-2.0，4 步</th><th>DPG 总分</th><th>HPS v2.1</th><th>HPS v3</th></tr></thead>
+        <tbody>
+          <tr><td>原模型（50 步）</td><td>87.20</td><td>30.20</td><td>9.62</td></tr>
+          <tr><td>① 共享：\(\tau_{\text{CA}}=\tau_{\text{DM}}\in[0,1]\)（DMD）</td><td>83.90</td><td>30.61</td><td>10.34</td></tr>
+          <tr><td>② 独立但都全程</td><td>83.77</td><td>30.69</td><td>10.32</td></tr>
+          <tr><td>③ 都限制在 \(\tau>t\)</td><td>85.64</td><td>31.71</td><td>11.08</td></tr>
+          <tr><td>④ \(\tau_{\text{CA}}>t\)，\(\tau_{\text{DM}}\in[0,1]\)</td><td>85.85</td><td>32.29</td><td>11.59</td></tr>
+        </tbody>
+      </table></div>
+      <p>② 和 ① 几乎一样，说明好处来自范围而不是独立性。③ 细节更丰富但仍然过饱和，因为受限的 DM 纠正不了低频问题；④ 同时保住了细节、去掉了过饱和，模型级用户研究中 15 位标注者全部偏好 ④。SDXL 上严格沿用 DMD2 的设置（包括 GAN 损失），只换时间表：</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>SDXL，4 步，COCO 10k</th><th>FID</th><th>CLIP</th><th>ImageReward</th><th>HPS v2.1</th><th>HPS v3</th></tr></thead>
+        <tbody>
+          <tr><td>LCM</td><td>22.27</td><td>31.71</td><td>39.56</td><td>28.00</td><td>6.45</td></tr>
+          <tr><td>Lightning</td><td>24.49</td><td>32.31</td><td>57.48</td><td>30.30</td><td>9.48</td></tr>
+          <tr><td>DMD2</td><td>18.95</td><td>33.14</td><td>71.01</td><td>30.64</td><td>9.64</td></tr>
+          <tr><td>Decoupled</td><td>17.80</td><td>33.62</td><td>78.61</td><td>30.34</td><td>9.79</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">5</span>为什么 CA 有效：作者的猜想</h2>
+      <p>作者坦言这个问题没有答案，在附录里给了一个类比。大语言模型不能一次预测多个 token，因为第一个 token 是采样决定的（"Elon"还是"Bill"），后面的 token 依赖这个随机决定。扩散模型也是先定低频构图、再加高频细节的序列生成器。CFG 从模型的角度看是一种外部干预：模型训练时不知道它，却会把预测从"平均"推到一个特定的值。</p>
+      <p>猜想：<b>CFG 代表一种确定的决策模式，CA 项把这个决策模式"烘焙"进学生</b>。外部不可控的干预变成内化的可预测行为，原本是一棵可能性的树，坍缩成一条直接的路径，所以少步就够了。作者承认这是一个很强的假设。</p>
+    </div>
+    <aside class="aside"><p>这个视角也解释了 DMD 系方法多样性下降的一部分原因：CA 本身就是向高密度区的外推，"把选择定下来"就意味着放弃其它选择。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>实际的 DMD 梯度 = DM（real − fake）+ \((\alpha-1)\)·CA（cond − uncond）。</span></li>
+      <li><span>文生图中 CA 负责少步转换，单独使用会失控；DM 通过 fake 网络"认出学生的毛病"来纠正伪影。</span></li>
+      <li><span>CA 只加在还没确定的噪声段（\(\tau>t\)），DM 覆盖全程：同样的训练设置下指标全面提升。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

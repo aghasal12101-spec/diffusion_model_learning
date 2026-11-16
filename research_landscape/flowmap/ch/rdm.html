@@ -1,0 +1,96 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">分布匹配蒸馏 · 第 6 讲 · 2026</p>
+    <h1>\(R_{\text{dm}}\)：<em>把分布匹配本身当作奖励</em></h1>
+    <p class="lede">DMDR 是把 DMD 损失和 RL 损失加在一起。这篇更进一步：把 DMD 梯度精确地改写成策略梯度的形式，分布匹配就变成了一种"奖励" \(R_{\text{dm}}\)。于是 RL 的工具可以直接用在蒸馏上：组内归一化让估计更稳（GNDM），外部奖励可以自然地融合进同一个优势，重要性采样能复用样本。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2603.28460" target="_blank" rel="noopener">2603.28460</a></b></span><span>SD3-M 4 步 <b>HPS 30.37，无需图像数据</b></span></div>
+    <div class="tagrow"><span>策略梯度</span><span>组归一化</span><span>重要性采样</span><span>多奖励</span></div>
+  </div>
+  <aside class="aside"><p>需要先熟悉 DDPO / GRPO 一类扩散 RL：把去噪过程看成马尔可夫决策过程，每一步去噪是一次动作。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>两个梯度长得很像</h2>
+      <p>多步学生用 SDE 式的 backward simulation 采样：每步先去噪 \(\hat x_{0|t}=G_\theta(x_t)\)，再加噪 \(x_{t-1}=\alpha_{t-1}\hat x_{0|t}+\sigma_{t-1}\varepsilon\)。所以每一步是一个高斯策略：</p>
+      <div class="display">$$p_\theta(x_{t-1}\mid x_t)=\mathcal N\big(\alpha_{t-1}G_\theta(x_t),\ \sigma^2_{t-1}I\big). \tag{1}$$</div>
+      <p>多步版本的 DMD 梯度与 DDPO 的策略梯度分别是</p>
+      <div class="display">$$\nabla_\theta\mathcal L_{\text{DMD}}=-\mathbb E\big(s_{\text{real}}(x_{t'})-s_{\text{fake}}(x_{t'})\big)\nabla_\theta G_\theta(x_t),\qquad \nabla_\theta\mathcal J_{\text{DDPO}}=\mathbb E\Big[r(x_0)\sum_t\nabla_\theta\log p_\theta(x_{t-1}\mid x_t)\Big]. \tag{2}$$</div>
+      <p>\(t'\) 是重加噪时间。两者都是"某个信号乘以对参数的导数"，只差把 \(\nabla_\theta G_\theta\) 换成 \(\nabla_\theta\log p_\theta\)。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>定义分布匹配奖励</h2>
+      <p>对式 (1) 取对数再求导：</p>
+      <div class="display">$$\nabla_\theta\log p_\theta(x_{t-1}\mid x_t)=\frac{x_{t-1}-\mu_\theta(x_t)}{\sigma^2_{t-1}}\cdot\nabla_\theta\mu_\theta(x_t),\qquad \mu_\theta=\alpha_{t-1}G_\theta(x_t). \tag{3}$$</div>
+      <p>于是只要令</p>
+      <div class="display result">$$R_{\text{dm}}(x_t,x_{t-1},t')=\frac{s_{\text{real}}(x_{t'})-s_{\text{fake}}(x_{t'})}{x_{t-1}-\mu_\theta(x_t)}\cdot\frac{\sigma^2_{t-1}}{\alpha_{t-1}}, \tag{4}\label{eq:rdm}$$</div>
+      <p>就有 \(R_{\text{dm}}\,\nabla_\theta\log p_\theta=(s_{\text{real}}-s_{\text{fake}})\nabla_\theta G_\theta\)，策略梯度目标 \(\mathbb E[R_{\text{dm}}\nabla_\theta\log p_\theta]\) 恰好等于 \(-\nabla_\theta\mathcal L_{\text{DMD}}\)。这里每条轨迹只用一步，以和原始 DMD 保持一致。注意式 \eqref{eq:rdm} 是<b>逐元素</b>的除法，\(R_{\text{dm}}\) 是一个和图像同形状的"像素级奖励"。</p>
+      <p>把 \(x_{t-1}-\mu_\theta=\sigma_{t-1}\varepsilon^x\) 代入，\(R_{\text{dm}}=R_s(t')\cdot\sigma_{t-1}/(\alpha_{t-1}\varepsilon^x)\)，其中 \(R_s=s_{\text{real}}-s_{\text{fake}}\) 是真正的引导信号。作者观察到 \(t'\) 越大（越模糊），\(R_s\) 的方差越大，方向越含糊，会误导优化。</p>
+      <p>另一个性质：普通奖励（HPS、CLIP）越大越好，无限最大化会导致投机；\(R_{\text{dm}}\) 本质上是一个散度，优化目标是让它趋于零，自带防止过度优化的保护。</p>
+    </div>
+    <aside class="aside"><p>这和第 0 讲的推导是一回事：反向 KL 的梯度只依赖"样本往哪移"。策略梯度把"往哪移"写成"哪个动作更好"。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>GNDM：组归一化的分布匹配</h2>
+      <p>既然是奖励，就可以用 GRPO 的组归一化降低估计方差。对每个提示词采样一组 \(G\) 条轨迹，组内共享生成时间 \(t\) 和重加噪时间 \(t'\)：</p>
+      <div class="display">$$A^{i,t'}_{\text{dm},t}=\frac{R_{\text{dm}}(x^i_t,x^i_{t-1},t')-\mathrm{mean}_j\,R_{\text{dm}}(\cdot)}{\mathrm{std}_j\,R_{\text{dm}}(\cdot)}, \tag{5}$$</div>
+      <p>然后用 PPO 式的截断目标更新，重要性比 \(r^i_t(\theta)=p_\theta/p_{\theta_{\text{old}}}\)，截断范围 \(\eta\)。减去组均值相当于去掉组内共同的偏差方向，留下各样本相对的好坏。</p>
+      <h3>融合外部奖励</h3>
+      <p>外部奖励 \(R_o\)（如 HPS、CLIP）只在最终图像上给出一个稀疏的标量，也做组归一化，再与 \(A_{\text{dm}}\) 相加：\(A_{\text{sum}}=A_{\text{dm}}+\sum_jw_jA_{o_j}\)。两者在同一个优势里，而不是两个损失简单相加。</p>
+      <h3>实现上的稳定化</h3>
+      <p>式 \eqref{eq:rdm} 的分母 \(x_{t-1}-\mu_\theta\) 是随机噪声，数值很不稳定。实际实现把分母换成它的符号，并乘上 DMD 的归一化权重；组归一化后再乘一个尺度 \(w_{\text{dm},t}\) 恢复原来的幅度，并让外部奖励的权重 \(\beta_{\text{dm},t}\) 跟随这个尺度变化，否则固定权重很难在训练全程保持两者平衡。</p>
+    </div>
+    <aside class="aside">
+      <p>重要性采样让每次采样可以更新生成器多次。GNDMR-IS 每次采样更新 2 次，训练代价减半。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>SD3-Medium，1024，4 步</th><th>无需图像</th><th>HPS</th><th>PickScore</th><th>FID</th><th>FID-SD</th></tr></thead>
+        <tbody>
+          <tr><td>老师（50 步，CFG 7）</td><td>—</td><td>29.00</td><td>22.72</td><td>24.48</td><td>—</td></tr>
+          <tr><td>老师 + Flow-GRPO（50 步）</td><td>—</td><td>30.35</td><td>22.90</td><td>26.63</td><td>12.39</td></tr>
+          <tr><td>DMD2（复现）</td><td>否</td><td>26.64</td><td>22.36</td><td>27.28</td><td>16.51</td></tr>
+          <tr><td>DMDR（复现，GRPO）</td><td>是</td><td>29.50</td><td>22.77</td><td>29.10</td><td>14.11</td></tr>
+          <tr><td>GNDMR-IS</td><td>是</td><td>30.00</td><td>22.89</td><td>28.84</td><td>12.47</td></tr>
+          <tr><td>GNDMR</td><td>是</td><td>30.37</td><td>22.88</td><td>28.02</td><td>12.21</td></tr>
+        </tbody>
+      </table></div>
+      <p>FID-SD 是和原始老师生成的图像比的 FID，衡量是否忠实于老师。GNDMR 的偏好分数接近直接对老师做 Flow-GRPO 的结果，FID-SD 比 DMDR 低。消融（SD3-M 512，先做 500 步普通 DMD）：</p>
+      <ul class="plain">
+        <li>只用 \(R_{\text{dm}}\)：有组归一化 FID 23.07，没有 24.94；</li>
+        <li>组内共享 \(t'\) 与 \(t\) 都很重要：都不共享 24.94，只共享 \(t'\) 24.34，都共享 23.07；</li>
+        <li>只在高噪声区间 \([600,1000]\) 做组归一化（23.43）比低噪声区间 \([0,300]\)（23.71）更有效，与"高噪声处方差大"一致。</li>
+      </ul>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>多步学生是高斯策略，DMD 梯度可以精确改写为策略梯度，像素级奖励 \(R_{\text{dm}}\propto(s_{\text{real}}-s_{\text{fake}})/(x_{t-1}-\mu_\theta)\)。</span></li>
+      <li><span>组归一化降低高噪声处的估计方差；外部奖励在优势层面融合；重要性采样提高样本效率。</span></li>
+      <li><span>和 DMDR 的区别：不是两个损失相加，而是在算法层面把蒸馏变成 RL。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

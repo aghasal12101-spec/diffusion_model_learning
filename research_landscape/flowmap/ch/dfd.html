@@ -1,0 +1,98 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">分布匹配蒸馏 · 第 8 讲 · 2026</p>
+    <h1>Data-Forcing Distillation：<em>让老师给真实视频打分</em></h1>
+    <p class="lede">视频蒸馏后，DMD 的两个老毛病格外明显：多样性大幅下降（相机运动几乎固定），画面过饱和。作者把根源归于反向 KL 的模式寻求，并给出一个"一行代码"的修改：以一定概率，把送给老师的样本换成同条件下的一段真实视频。在 DMD2 之上只做 50 到 100 步后训练，相机运动的多样性就几乎恢复到老师的水平。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2606.18478" target="_blank" rel="noopener">2606.18478</a></b></span><span>Wan2.1-1.3B 4 步 <b>相机轨迹多样性 4.28 → 19.26</b></span></div>
+    <div class="tagrow"><span>反向 KL</span><span>模式寻求</span><span>真实数据</span><span>视频</span></div>
+  </div>
+  <aside class="aside"><p>这一讲的最后一节有一个我自己的推导，对论文的解释提出了疑问，读的时候请带着批判性。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>反向 KL 为什么丢模式</h2>
+      <p>DMD 最小化 \(D_{\text{KL}}(p_{\text{fake}}\|p_{\text{real}})=\mathbb E_{x\sim p_{\text{fake}}}[\log p_{\text{fake}}/p_{\text{real}}]\)，期望是在<b>学生自己的样本</b>上取的。学生丢掉一个模式时，那里没有学生样本，损失对这个区域没有任何惩罚，也就没有梯度把它拉回来。这就是模式寻求。DMD2 用 GAN 间接引入真实数据，但对抗训练不稳定，而且只通过判别器隐式地传递信息。</p>
+      <h3>直接把真实数据放进梯度</h3>
+      <p>DFD 在原 DMD 梯度上加一个真实数据项：</p>
+      <div class="display">$$g_{\text{DFD}}(\theta)=g_{\text{DMD}}(\theta)-\mathbb E_{x\sim p_{\text{real}}(\cdot\mid c),\,z}\Big[\Delta_{x,G_\theta(z)}\,\nabla_\theta G_\theta(z,c)\Big],\qquad \Delta_{x,G}=\nabla\log p_{\text{real}}(x)-\nabla\log p_{\text{real}}(G). \tag{1}$$</div>
+      <p>\(\Delta\) 叫老师 score 差异：同一个老师 score 场里，真实样本与学生样本之间的差。它恰好抵消掉 \(g_{\text{DMD}}\) 里的 \(\nabla\log p_{\text{real}}(G)\)，于是</p>
+      <div class="display result">$$g_{\text{DFD}}(\theta)=\mathbb E_{x,z}\Big[\big(\class{tb}{\nabla\log p_{\text{fake}}(G_\theta(z,c))}-\class{ta}{\nabla\log p_{\text{real}}(x)}\big)\nabla_\theta G_\theta(z,c)\Big]. \tag{2}\label{eq:dfd}$$</div>
+      <p>和 DMD 唯一的区别：real score 不在学生样本上算，而在同条件的真实样本上算（两者用同一个噪声 \(\epsilon\) 加噪到同一个 \(t\)）。作者的解释是：这个差异把学生拉向它漏掉的真实模式，并推离真实数据里没有的问题模式（如过饱和）。</p>
+    </div>
+    <aside class="aside"><p>当 \(p_{\text{fake}}=p_{\text{real}}\) 时 \(\mathbb E[\Delta]=0\)（附录 A），所以这个修改不改变 DMD 的不动点。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>有效性条件与实现</h2>
+      <p>\(\Delta\) 的期望没问题，真正决定它是帮忙还是捣乱的是方差。对老师 score 在学生样本处做一阶展开：</p>
+      <div class="display">$$\|\Delta_{x,G}\|\approx\alpha_t\,L(c,t)\,\|x-G_\theta(z,c)\|,\qquad \mathbb E\big[\|x-G_\theta(z,c)\|^2\mid c\big]\le\delta(c)^2, \tag{3}$$</div>
+      <p>\(L\) 是老师 score 网络的 Lipschitz 常数。方差正比于配对的真实样本与生成样本之间距离的平方，所以要求学生已经足够接近真实数据。实践中不强制这个约束，而是<b>在 DMD2 训练好的模型上做后训练</b>，天然满足。消融证实：从老师直接初始化做 DFD（学生还在生成噪声视频），1400 步后仍不收敛。</p>
+      <p>实际更新混合 DMD 和 DFD：\(g=(1-w)\,g_{\text{DMD}}+w\,g_{\text{DFD}}\)，\(w=\tfrac12\)；实现时每一步以概率 \(p=w\) 选择其中之一：</p>
+      <pre class="algo">gen = student(input, t_student, c)
+teacher_in = data if rand() &lt; p else gen.detach()       # 唯一改动：以概率 p 换成真实视频
+x_t  = forward_diffusion(gen, eps, t)
+y_t  = forward_diffusion(teacher_in, eps, t)              # 同一个 eps、同一个 t
+grad = fake_score(x_t, t, c) − teacher_score(y_t, t, c)
+loss = ½‖gen − stopgrad(gen − grad)‖²</pre>
+      <p>真实数据从 ViPE-Wild-1M（由 Wan2.1-14B 生成的 100 万段视频）聚成 1000 类，人工挑选语义清楚、时序连贯、风格和动态多样的类，组成 2 万段动画集和 3 万段混合风格集。数据进入了梯度之后，它的质量和多样性就成了学生能学到什么的新瓶颈。</p>
+    </div>
+    <aside class="aside"><p>消融：加不加 GAN 损失差别不大，去掉后动态程度和成像质量反而更好；\(w=\tfrac12\) 与 \(w=1\) 差别很小，选 \(\tfrac12\) 是因为更容易满足式 (3)。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>Wan2.1-1.3B，4 步</th><th>VBench 平均</th><th>美学</th><th>DINO 多样性</th><th>相机终点距离</th><th>相机轨迹距离</th></tr></thead>
+        <tbody>
+          <tr><td>老师</td><td>0.899</td><td>0.622</td><td>0.301</td><td>30.57</td><td>26.65</td></tr>
+          <tr><td>DMD2</td><td>0.901</td><td>0.634</td><td>0.190</td><td>9.15</td><td>4.28</td></tr>
+          <tr><td>DP-DMD</td><td>0.903</td><td>0.633</td><td>0.197</td><td>7.21</td><td>3.47</td></tr>
+          <tr><td>DFD</td><td>0.906</td><td>0.655</td><td>0.205</td><td>18.51</td><td>19.26</td></tr>
+        </tbody>
+      </table></div>
+      <p>相机运动的多样性恢复得最明显；画面多样性（DINO、CLIP）有提升，但离老师仍远。图生视频（Cosmos-Predict2.5-2B）上把批大小从 16 加到 128，大幅运动时的时序稳定性和物理合理性（如鸡蛋个数保持一致）明显更好。在 Self Forcing 框架的自回归视频生成上也有初步的同样改善。</p>
+      <p>局限：2 步及以下仍然不行，快速运动的物体模糊、面部细节丢失，有时退化成几乎静止的视频。</p>
+    </div>
+    <aside class="aside"><p>DP-DMD 是另一种保多样性的 DMD 变体，用一个"多样性锚点步"约束学生。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>一个值得验证的推导</h2>
+      <p>下面是本讲义的分析，不是论文的内容。看式 \eqref{eq:dfd} 里的真实数据项 \(\mathbb E_{x,z}\big[\nabla\log p_{\text{real}}(x_t)^\top\nabla_\theta G_\theta(z)\big]\)。在给定条件 \(c\) 时，真实样本 \(x\)、加噪用的 \(\epsilon\) 都与学生的输入 \(z\) 独立，所以期望可以拆开：</p>
+      <div class="derive">
+        <div class="eq">\(\displaystyle \mathbb E_{x,\epsilon}\big[\nabla\log p_{\text{real},t}(x_t)\big]=\int\nabla p_{\text{real},t}(x_t)\,\mathrm dx_t=0\)</div>
+        <div class="why">如果老师的 score 恰好是真实数据加噪后的 score，它在真实数据上的期望为零</div>
+        <div class="eq">\(\displaystyle g_{\text{DFD}}=\mathbb E_z\big[s_{\text{fake}}(G_t)^\top\nabla_\theta G\big]=-\nabla_\theta H(p_{\text{fake},t})\)</div>
+        <div class="why">只剩 fake 项，它正是负熵的梯度（和第 0 讲同一个恒等式）</div>
+        <div class="eq">\(\displaystyle (1-w)\,D_{\text{KL}}(q\|p)-w\,H(q)=-H(q)-(1-w)\,\mathbb E_q\log p\ \Rightarrow\ q^\ast\propto p^{\,1-w}\)</div>
+        <div class="why">与 DMD 按 \(w\) 混合后，期望意义下的最优解是"变平"的目标分布</div>
+      </div>
+      <p>也就是说，<b>在期望意义下</b>，真实数据项提供的不是"拉向漏掉的模式"，而是去掉了一部分吸引、只保留排斥，等价于提高目标分布的温度。用了 CFG 的老师本来就把分布锐化了，\(w=\tfrac12\) 相当于部分抵消这个锐化，这同样能解释多样性的恢复和过饱和的减轻。</p>
+      <p>这个推导有几个前提可能不成立：老师用了 CFG 时，它的 score 不是真实数据的 score，期望不为零；有限批次下逐样本的配对效应可能很重要；如果网络输出的是 \(x_0\) 预测、按伪代码直接相减，更新会比式 (2) 多出一项"拉向配对真实样本"的 \(y-x\)，两者并不等价。我在二维玩具模型（带 CFG 的条件生成）里试了两种实现：按式 (2) 的 score 形式，粒子如推导所说向外扩散；按 \(x_0\) 预测相减，粒子被拉向条件均值。两者都没有复现论文的改善，所以本讲没有配实验。论文在视频上的效果是实测的，但"为什么有效"值得再想一想。</p>
+    </div>
+    <aside class="aside"><p>如果你想验证：在一个有条件的小数据集上，比较 DFD 与"DMD 中老师吸引项乘以 \(1-w\)"这两种做法，看多样性和保真度的变化是否一致。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>反向 KL 只在学生样本上取期望，丢掉的模式没有梯度；视频蒸馏中表现为多样性下降与过饱和。</span></li>
+      <li><span>DFD：以概率 \(p\) 让老师在同条件的真实视频上计算 score，作为 DMD2 之上的短暂后训练。</span></li>
+      <li><span>要求学生已经接近真实数据（有效性条件）；它为什么有效还有讨论的空间。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

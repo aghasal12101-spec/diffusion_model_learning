@@ -255,6 +255,7 @@ window.MathJax = {
 <script src="https://cdnjs.cloudflare.com/ajax/libs/mathjax/3.2.2/es5/tex-svg-full.min.js" async></script>
 <script src="flowmap/lab.js" charset="utf-8"></script>
 <script src="flowmap/lab_dist.js" charset="utf-8"></script>
+<script src="flowmap/lab_dmd.js" charset="utf-8"></script>
 <script src="flowmap/chapters.js" charset="utf-8"></script>
 <script>
 (function () {
@@ -270,6 +271,14 @@ window.MathJax = {
       ["导论", [["dist-intro", "推动分布，而不是学轨迹"]]],
       ["方法", [["imm", "Inductive Moment Matching"], ["diffratio", "DiffRatio"], ["drifting", "Drifting Models"], ["wflow", "W-Flow"], ["priming", "Priming Models"]]],
       ["收束", [["dist-summary", "总结：分布层面 vs 流映射"]]]
+    ]],
+    ["分布匹配蒸馏", [
+      ["导论", [["dmd-intro", "用两个 score 之差蒸馏老师"]]],
+      ["奠基", [["dmd", "DMD"], ["dmd2", "DMD2"]]],
+      ["重新理解机制", [["ddmd", "Decoupled DMD"], ["amd", "Adaptive Matching Distillation"]]],
+      ["接入奖励", [["dmdr", "DMDR"], ["rdm", "R_dm：分布匹配即奖励"], ["advdmd", "AdvDMD"]]],
+      ["视频与多样性", [["dfd", "Data-Forcing Distillation"], ["dymd", "DyMD"]]],
+      ["收束", [["dmd-summary", "总结：一个梯度，四种修补"]]]
     ]]
   ];
   const FLAT = [];

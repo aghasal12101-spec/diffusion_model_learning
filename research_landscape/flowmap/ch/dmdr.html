@@ -1,0 +1,103 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">分布匹配蒸馏 · 第 5 讲 · 2025</p>
+    <h1>DMDR：<em>蒸馏和强化学习放进一个阶段</em></h1>
+    <p class="lede">通常先蒸馏、再对少步模型做强化学习，结果容易奖励投机。DMDR 的观点是：DMD 损失本身就是比 KL 惩罚更好的正则，它把奖励上升的方向"投影"回老师的分布；反过来，奖励让蒸馏偏向高偏好区域，学生可以超过老师。配合两个冷启动技巧，4 步学生在多个基准上超过多步老师。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2511.13649" target="_blank" rel="noopener">2511.13649</a></b></span><span>SD3-M / SD3.5-L / SDXL <b>4 步超过老师</b></span></div>
+    <div class="tagrow"><span>DMD + RL</span><span>奖励倾斜</span><span>冷启动</span><span>正则</span></div>
+  </div>
+  <aside class="aside"><p>这是"蒸馏与奖励统一"这条线的起点，第 6、7 讲都以它为对照。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>为什么 DMD 适合当 RL 的正则</h2>
+      <p>扩散模型的 RL 一般写成"最大化奖励，同时别离参考模型太远"：</p>
+      <div class="display">$$\mathcal L_{\text{rl}}=\mathbb E\big[r(x_0)\big]-D_{\text{KL}}\big(p_{\text{new}}\|p_{\text{ref}}\big). \tag{1}$$</div>
+      <p>先蒸馏后 RL 时，参考模型就是已经蒸馏好的少步模型。蒸馏本身会丢模式，这个参考是一个"贫乏的锚"，RL 很快过拟合、坍缩。DMDR 的看法是：</p>
+      <ul class="plain">
+        <li><b>从 RL 看</b>：DMD 梯度把学生分布投影回多步老师 \(p_{\text{real}}\)。奖励把样本推出老师的高密度区时，\(s_{\text{real}}-s_{\text{fake}}\) 会变大，把它拉回来。于是奖励上升被限制在老师的支撑上。这比用蒸馏后的模型做 KL 锚更强。</li>
+        <li><b>从蒸馏看</b>：纯 DMD 让学生均匀地模仿老师，老师就是上限。加入奖励后，蒸馏会偏向高奖励区域，学生可以超过老师。</li>
+      </ul>
+      <div class="display result">$$\mathcal L_{\text{total}}=\mathcal L_{\text{dmd}}+\lambda_{\text{rl}}\,\mathcal L_{\text{rl}}. \tag{2}$$</div>
+      <p>\(\mathcal L_{\text{rl}}\) 可以是可微的 ReFL，也可以是 DPO、GRPO 这类策略方法。在 SD3-M 上的对比（HPS 奖励 + ReFL）：先蒸馏后 RL 的训练奖励最高，但测试奖励停滞、DPG 分数崩溃，是典型的奖励投机；联合优化的测试奖励超过纯 DMD，DPG 也在提升。</p>
+
+      <figure class="lab" data-lab="reward" data-mode="rl">
+        <figcaption>奖励 \(r(x)\) 是横坐标：越往右越高，而且没有上限，模拟一个只看某种属性的奖励模型。<b>"只最大化奖励"</b>时样本一路向右，离开数据所在的区域，奖励越来越高：这就是奖励投机。<b>"DMD + λ·奖励"</b>时样本留在六个模式上，只是向右侧两个模式集中，平均奖励超过老师（老师约为 0）。λ 调大，偏向更强，多样性下降，也开始有样本离开流形。</figcaption>
+      </figure>
+    </div>
+    <aside class="aside">
+      <p>粒子版本里，DMD + 奖励的平衡点大致是"老师分布乘上 \(e^{\lambda r}\)"：这正是 KL 正则 RL 的最优解形式，参考分布换成了多步老师。</p>
+      <p>实验里"只最大化奖励"就是对每个样本加上 \(\lambda\nabla r\)，没有任何正则。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>阶段一：奖励倾斜的分布匹配</h2>
+      <p>奖励模型需要学生先有基本的生成能力，否则反馈全是噪声，所以 RL 一般要等一个冷启动的蒸馏阶段之后才加入。DMDR 想在早期就软性地引入偏好：用奖励给 DMD 损失加权（RT-DM），</p>
+      <div class="display">$$\nabla_\theta\mathcal L_{\text{RT-DM}}=-\mathbb E_t\Big[\int R(x_0)\big(s_{\text{real}}(F_t)-s_{\text{fake}}(F_t)\big)\frac{\mathrm dG_\theta(z)}{\mathrm d\theta}\mathrm dz\Big],\qquad R(x_0)=e^{r(x_0)/\beta}, \tag{3}$$</div>
+      <p>\(\beta\) 取当前小批量内的最大奖励，控制权重的尺度。奖励只是一个静态权重，不需要对多步去噪过程反传，可以在完整的 4 步结果上评估奖励。作用是给高奖励区域更大的梯度，让学生更偏向"老师分布中奖励高的那部分"。</p>
+      <p>实验中 RT-DM 在早期明显加快了偏好对齐，但单独用到最后会饱和：它只是在给老师的分布梯度重新加权，能到的地方受老师流形限制。所以第二阶段切换到直接的联合 DMD + RL。</p>
+    </div>
+    <aside class="aside"><p>在"网络无限灵活"的粒子极限下，逐样本重加权只改变各样本的移动速度，不改变平衡点。这从另一个角度说明了 RT-DM 为什么会饱和：它更多是加速，而不是改变目标。这是本讲义的分析，不是论文的说法。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>冷启动：人为增大两个分布的重叠</h2>
+      <p>蒸馏初期学生样本和老师的分布几乎不重叠，老师给不出可靠的 score。DMDR 提出两种互补的"退火的分布重叠最大化"：</p>
+      <ul class="plain">
+        <li><b>DynaDG（动态分布引导）</b>：在 real score 网络里插入可训练的 LoRA，把老师感知到的 \(p_{\text{real}}\) 暂时拉向刚起步的 \(p_{\text{fake}}\)；之后把 LoRA 的强度退火到零，老师恢复原样。</li>
+        <li><b>DynaRS（动态重加噪采样）</b>：训练初期把重加噪时间强烈偏向高噪声端，此时两个分布都由高斯噪声主导、天然重叠，score 给出可靠的全局结构梯度；学生变好后逐步退火回均匀采样，学习细节。</li>
+      </ul>
+      <p>这两个技巧让第一阶段更快建立全局结构，DPG 分数全程高于基线。</p>
+    </div>
+    <aside class="aside"><p>DynaRS 的逻辑可以在第 1 讲的实验里看到：只用低噪声时，老师的后验只看见附近的模式，给不出全局的方向。AMD 把 DynaDG 归为"老师自适应"，把重加噪调整归为"噪声重置"。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>结果与代价</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>GenEval 总分</th><th>老师（多步）</th><th>DMDR（4 步）</th></tr></thead>
+        <tbody>
+          <tr><td>SDXL-Base</td><td>0.55</td><td>0.57</td></tr>
+          <tr><td>SD3-Medium</td><td>0.62</td><td>0.65</td></tr>
+          <tr><td>SD3.5-Large</td><td>0.71</td><td>0.72</td></tr>
+        </tbody>
+      </table></div>
+      <p>默认 RL 算法是 ReFL，奖励模型为 DFN-CLIP 和 HPSv2.1。三种 RL 算法（ReFL、DPO、GRPO）在第二阶段都有效，ReFL 最好：少步模型每一步都预测干净图像，ReFL 的梯度可以一直传到初始状态，不像多步模型那样只能训练最后几步。</p>
+      <p>作者在局限部分专门讨论了<b>质量与多样性的取舍</b>：</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>ImageNet 256，SiT，1 步</th><th>FID</th><th>Recall</th><th>IS</th></tr></thead>
+        <tbody>
+          <tr><td>无 CFG，无 RL</td><td>2.13</td><td>0.64</td><td>232.15</td></tr>
+          <tr><td>CFG 1.5，无 RL</td><td>5.20</td><td>0.48</td><td>387.24</td></tr>
+          <tr><td>无 CFG，有 RL</td><td>6.95</td><td>0.40</td><td>416.01</td></tr>
+        </tbody>
+      </table></div>
+      <p>CFG 和 RL 在蒸馏中都是"密度锐化器"，都会让 Recall 下降。SD3-M 上 LPIPS 多样性：老师 0.684、DMD 0.566、DMDR 0.555；\(\lambda_{\text{rl}}\) 从 0.1 增大到 1，HPS 从 30.40 升到 32.48，LPIPS 从 0.560 降到 0.527。DMD 正则缓解了投机，但消除不了奖励优化固有的多样性代价。</p>
+    </div>
+    <aside class="aside"><p>AMD 一文在 ImageNet 上复现的 DMDR FID 为 9.63，并以此说明奖励投机的风险。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>DMD 损失以多步老师为锚，比"蒸馏后模型 + KL"更强的 RL 正则；奖励则让蒸馏突破老师的上限。</span></li>
+      <li><span>阶段一用奖励倾斜的 DMD 软性引入偏好，配合 DynaDG / DynaRS 解决冷启动；阶段二联合 DMD + RL。</span></li>
+      <li><span>代价是多样性：CFG 和 RL 都是密度锐化器，\(\lambda_{\text{rl}}\) 控制取舍。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

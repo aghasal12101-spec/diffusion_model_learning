@@ -1,0 +1,103 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">分布匹配蒸馏 · 第 2 讲 · NeurIPS 2024</p>
+    <h1>DMD2：<em>去掉回归，加上真实数据</em></h1>
+    <p class="lede">DMD2 做了四件事：去掉昂贵的回归损失；用"双时间尺度更新"让 fake score 跟上学生，恢复稳定；在 fake 网络上接一个判别头，用真实图像做 GAN 损失，让学生有机会超过老师；支持多步学生，并在训练时模拟推理的输入。ImageNet 64 一步 FID 1.28，超过了老师。</p>
+    <div class="byline"><span>作者 <b>Yin, Gharbi, Park, Zhang, Shechtman, Durand, Freeman</b></span><span>arXiv <b><a href="https://arxiv.org/abs/2405.14867" target="_blank" rel="noopener">2405.14867</a></b></span><span>ImageNet 64 <b>1 步 1.28</b></span></div>
+    <div class="tagrow"><span>TTUR</span><span>GAN 损失</span><span>backward simulation</span><span>多步学生</span></div>
+  </div>
+  <aside class="aside"><p>此后两年这一支几乎所有论文都以 DMD2 为基线，并沿用它的代码框架。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>去掉回归之后为什么不稳</h2>
+      <p>回归损失有三个缺点：要预先用老师生成上百万对样本，大模型上代价很高；它和"只匹配分布"的思想矛盾；它把学生锁在老师 ODE 的映射附近，上限就是老师。DMD2 的第一步是直接去掉它。</p>
+      <p>直接去掉会让 ImageNet FID 从 2.62 变差到 3.48。作者观察到生成样本的平均亮度等统计量周期性大幅波动，始终不收敛。原因归于 <b>fake score 的近似误差</b>：fake 网络在一个不断变化的分布上在线训练，跟不上学生，于是给出有偏的梯度。</p>
+      <h3>双时间尺度更新（TTUR）</h3>
+      <p>借鉴 GAN 训练中的 TTUR：生成器每更新 1 次，fake 网络更新 5 次。这样就恢复了稳定，ImageNet FID 2.61，和带回归的 DMD 持平，而且收敛快得多。附录比较了更新频率：1 次不稳；10 次很稳但慢；5 次是折中。只把 fake 网络的学习率调大 5 倍效果不如多更新几次。</p>
+
+      <figure class="lab" data-lab="ttur" data-compare="1,5">
+        <figcaption>同一个起点，左边每步只更新 fake 1 次，右边更新 5 次。fake 网络从老师初始化，之后以学习率 \(\rho\) 追赶学生。追得慢时，排斥项用的是"过时"的学生分布：样本冲过头再被拉回，平均半径来回振荡，最后各模式的样本数也不均匀。追得快时半径很快稳定在数据的 2.2 附近。把 \(\rho\) 调大，左边也会变稳。</figcaption>
+      </figure>
+    </div>
+    <aside class="aside">
+      <p>作者建议：换到新模型或新数据时，把 fake 更新次数设成"刚好能让图像的整体统计量（如亮度）稳定"的最小值。</p>
+      <p>实验里的 fake "网络"是一组跟踪学生粒子的点：每次更新向学生移动一个比例 \(\rho\)。这是对"在线训练跟不上"的最简模型。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>用 GAN 损失超过老师</h2>
+      <p>到这里学生和 DMD 打平，但离老师还有差距。作者认为差距来自 <b>real score 的近似误差</b>：老师本身不完美，而 DMD 从不接触真实数据，没法纠正老师的错误。</p>
+      <p>于是加一个判别器区分真实图像和生成图像。设计很省：在 fake 去噪器的瓶颈层上接一个分类分支，与上游编码器一起用标准的非饱和 GAN 目标训练，输入是加噪后的样本：</p>
+      <div class="display">$$\mathcal L_{\text{GAN}}=\mathbb E_{x\sim p_{\text{real}},t}\big[\log D(F(x,t))\big]+\mathbb E_{z,t}\big[-\log D(F(G_\theta(z),t))\big], \tag{1}$$</div>
+      <p>\(F\) 是前向加噪。判别器最大化这个目标，生成器最小化它。因为用的是真实数据，学生不再完全受老师约束。这个 GAN 目标也不需要配对数据、不依赖老师的采样轨迹，比回归项更符合"分布匹配"的思路。</p>
+      <div class="display result">$$\mathcal L_G=\mathcal L_{\text{DMD}}+\lambda_{\text{GAN}}\mathcal L_{\text{GAN}},\qquad \mathcal L_{\text{fake}}=\mathcal L_{\text{denoise}}+\lambda\,\mathcal L_{D}. \tag{2}$$</div>
+    </div>
+    <aside class="aside"><p>判别头：一串步长为 2 的 4×4 卷积 + GroupNorm + SiLU，降到 4×4 后再用一个卷积和线性层输出，设计参考 SDXL-Lightning。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>多步学生与反向模拟</h2>
+      <p>SDXL 这样的大模型很难一步蒸馏好，于是支持多步学生：固定一组时间点（4 步时为 999, 749, 499, 249），推理时交替做"去噪"和"重新加噪"，和一致性模型的多步采样一样：</p>
+      <div class="display">$$\hat x_{t_i}=G_\theta(x_{t_i},t_i),\qquad x_{t_{i+1}}=\alpha_{t_{i+1}}\hat x_{t_i}+\sigma_{t_{i+1}}\epsilon. \tag{3}$$</div>
+      <p>以往的多步学生训练时输入的是<b>对真实图像加噪</b>的 \(x_{t_i}\)，推理时除第一步外，输入却是学生自己上一步的结果，二者不一致。DMD2 训练时直接用当前学生跑几步得到 \(x_{t_i}\)（backward simulation），和推理流程一致。这在 DMD 框架下可行，因为分布匹配损失不依赖学生的输入是什么；而回归类方法即使这样做，老师在合成输入上也会有训练/测试差距。</p>
+    </div>
+    <aside class="aside"><p>同期的 Imagine Flash 提出了类似的 backward distillation。后续论文（DMDR、\(R_{\text{dm}}\)、AdvDMD）都沿用这个技巧，AdvDMD 进一步把 ODE 模拟换成 SDE。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>ImageNet 64 消融</th><th>FID</th></tr></thead>
+        <tbody>
+          <tr><td>DMD（带回归）</td><td>2.62</td></tr>
+          <tr><td>去掉回归</td><td>3.48</td></tr>
+          <tr><td>去掉回归 + TTUR</td><td>2.61</td></tr>
+          <tr><td>去掉回归 + TTUR + GAN</td><td>1.51</td></tr>
+          <tr><td>只用 GAN</td><td>2.56</td></tr>
+          <tr><td>只用 GAN + TTUR</td><td>2.52</td></tr>
+          <tr><td>更长训练</td><td>1.28</td></tr>
+          <tr><td>老师 EDM（ODE / SDE，511 次前向）</td><td>2.32 / 1.36</td></tr>
+        </tbody>
+      </table></div>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>SDXL，COCO 2014 10K</th><th>步数</th><th>FID</th><th>Patch FID</th><th>CLIP</th></tr></thead>
+        <tbody>
+          <tr><td>DMD2</td><td>1</td><td>19.01</td><td>26.98</td><td>0.336</td></tr>
+          <tr><td>DMD2</td><td>4</td><td>19.32</td><td>20.86</td><td>0.332</td></tr>
+          <tr><td>去掉 GAN</td><td>4</td><td>26.90</td><td>27.66</td><td>0.328</td></tr>
+          <tr><td>去掉分布匹配（纯 GAN）</td><td>4</td><td>13.77</td><td>27.96</td><td>0.307</td></tr>
+          <tr><td>去掉 backward simulation</td><td>4</td><td>20.66</td><td>24.21</td><td>0.332</td></tr>
+          <tr><td>老师，cfg=6，100 步</td><td>100</td><td>19.36</td><td>21.38</td><td>0.332</td></tr>
+        </tbody>
+      </table></div>
+      <p>两点值得注意。去掉 GAN 时图像过饱和、过度平滑；纯 GAN 的 FID 最低，但文本对齐和美感明显更差，也没有自然的方式引入 CFG。所以 <b>FID 低不等于好</b>：它奖励的是贴近真实数据统计，而文生图追求的是带 CFG 的高质量。用户研究中 4 步 DMD2 在 24% 的样本上画质优于 100 步老师。SD 1.5 上一步 FID 8.35，比 DMD 好 3.14。</p>
+      <p>作者列出的局限：多样性比老师略低；SDXL 仍需 4 步；训练时引导强度固定；没有接入人类反馈或奖励（这成了后来 DMDR 等工作的方向）。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>去掉回归后的不稳定来自 fake score 跟不上；fake 网络多更新几次（TTUR）就能恢复。</span></li>
+      <li><span>在 fake 网络上接判别头、用真实数据做 GAN，弥补老师 score 的误差，学生可以超过老师。</span></li>
+      <li><span>多步学生用 backward simulation 消除训练/推理输入不一致。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

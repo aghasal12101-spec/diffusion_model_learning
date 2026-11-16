@@ -1,0 +1,111 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">分布匹配蒸馏 · 第 9 讲 · 2026</p>
+    <h1>DyMD：<em>别让蒸馏吃掉运动</em></h1>
+    <p class="lede">机器人视频世界模型蒸馏成 4 步后，画面质量还行，但机器人和物体之间的交互运动明显减弱，生成的常常是几乎静止的视频。作者找到两个原因：弱加噪时老师的后验锁在学生"运动不足"的样本附近；运动强的样本 fake score 更难拟合。DyMD 让重加噪时间和 critic 的拟合权重都随学生当前的状态自适应。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2609.31349" target="_blank" rel="noopener">2609.31349</a></b></span><span>14B → 1.3B，4 步 <b>R-Bench TAC 34.6 → 44.2</b></span></div>
+    <div class="tagrow"><span>视频世界模型</span><span>mode locking</span><span>critic lag</span><span>自适应时间表</span></div>
+  </div>
+  <aside class="aside"><p>老师是 PF-Wan（14B，80 次前向，含 CFG 两个分支），学生是 Wan2.1-Fun 1.3B。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>两个障碍</h2>
+      <p>DMD 在重加噪的学生样本 \(x_t=(1-\sigma_t)x^S_0+\sigma_t\varepsilon\) 上计算老师 score \(s_T\) 和 critic（fake）score \(s_\phi\) 之差。critic 学一个速度场 \(v_\phi\)，用 flow matching 损失 \(\|v_\phi(x_t,t,c)-(\varepsilon-x^S_0)\|^2\) 在学生样本上训练。</p>
+      <h3>老师侧的 mode locking</h3>
+      <p>老师对干净视频的后验是</p>
+      <div class="display">$$p_T(x_0\mid x_t,c)\propto p_T(x_0\mid c)\,\mathcal N\big(x_t;(1-\sigma_t)x_0,\ \sigma_t^2I\big). \tag{1}$$</div>
+      <p>信噪比高（加噪弱）时，高斯似然项偏爱 \(x^S_0\) 附近的干净视频，后验就停留在学生那个运动不足的样本周围。老师 score 由后验均值决定，所以<b>即使老师 score 是准确的，它也几乎不提供"恢复运动"的方向</b>。加强重加噪能放松这个局部约束，但会削弱外观信息，所以应该按每个 rollout 的当前状态来选。</p>
+      <h3>critic lag</h3>
+      <p>\(s_\phi\) 要跟踪一个不断变化的学生分布，更新次数有限时会不准，误差直接进入生成器的梯度。同一噪声水平下，运动越强的 rollout flow matching 损失越大，也就越难跟上。</p>
+
+      <figure class="lab" data-lab="dmd" data-init="side" data-trange="low">
+        <figcaption>mode locking 的二维版本。所有粒子一开始挤在一个模式上（相当于"运动不足"的学生），老师和 fake score 都是精确的。<b>只用低噪声 \(t\le0.3\)</b> 时，加噪后的样本仍然离原来的模式很近，老师的后验只看见这个模式，粒子永远出不去。改成<b>全程</b>，后验能看到其它模式，粒子很快散开、覆盖全部模式。<b>只用高噪声</b>时模式的位置也对了，但每一团都很散，模式之间还有不少粒子：高噪声只管大结构，细节要靠低噪声来修，这正是"按状态混合时间表"的理由。</figcaption>
+      </figure>
+    </div>
+    <aside class="aside"><p>这和 DMDR 的 DynaRS（初期偏向高噪声）、Decoupled DMD 的"DM 覆盖全程"是同一个道理：重加噪的强度决定老师能"看到"多远。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>老师速度的转向先验</h2>
+      <p>加强重加噪能恢复运动，也可能引入伪影。作者想找到"老师的去噪方向发生明显重组"的噪声区间。沿老师的采样轨迹 \(m\)，把速度减去未来块的时间均值得到中心化速度 \(v^c_m(\sigma)\)，单位方向 \(u_m=v^c_m/\|v^c_m\|\)，转向率为</p>
+      <div class="display">$$\hat\kappa_{m,k}=\frac{\arccos\big(u_m(\sigma_k)^\top u_m(\sigma_{k+1})\big)}{|\sigma_{k+1}-\sigma_k|},\qquad \kappa_m(\sigma)=\Big\|\frac{\mathrm du_m}{\mathrm d\sigma}\Big\|. \tag{2}$$</div>
+      <p>转向小说明方向稳定，转向大说明去噪方向在重组。论文证明在一定正则条件下，后验路径的 Fisher 信息有下界 \(\mathbb E_m[\mathcal I_m(\sigma)]\ge C_I\,\bar\kappa(\sigma)^2\)：转向大的地方，后验随噪声水平变化得剧烈。于是用平滑后的平均转向率构造时间先验：</p>
+      <div class="display">$$h_\kappa(t)=\big(\tilde\kappa(\sigma_t)+\epsilon_\kappa\big)^2,\qquad \nu_\kappa(t)=\frac{h_\kappa(t)}{\int h_\kappa(u)\,\mathrm du}. \tag{3}$$</div>
+      <p>实际在老师上跑 32 条轨迹（40 步，CFG 5）来估计。转向集中在高噪声区。</p>
+    </div>
+    <aside class="aside"><p>局限之一：这个转向曲线和老师、采样时间表绑定，换老师要重新估计。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>按交互保真度混合时间表</h2>
+      <p>先验 \(\nu_\kappa\) 对所有 rollout 一样。DyMD 用"时间亲和度"衡量每个 rollout 当前的交互保真度：在冻结的视频编码器（V-JEPA 2.1）特征空间里，比较学生视频和配对目标视频在多个时间间隔 \(\ell\in\{1,2,4\}\) 上的特征变化 \(\delta z\)：</p>
+      <div class="display">$$A_i=\frac{2\big\langle[(\delta z^S_i)^\top\delta z^\star_i]_+\big\rangle}{\big\langle\|\delta z^S_i\|^2+\|\delta z^\star_i\|^2\big\rangle}\in[0,1]. \tag{4}$$</div>
+      <p>方向和幅度都一致时为 1。亲和度决定先验的混合比例：</p>
+      <div class="display result">$$g_i=\frac{\alpha}{\alpha+(1-\alpha)A_i},\qquad \nu_i(t)=(1-g_i)\,\nu_{\text{base}}(t)+g_i\,\nu_\kappa(t). \tag{5}$$</div>
+      <p>亲和度低（运动不对）的 rollout 更多地从转向先验采样，加强重组；亲和度高的保留基础时间表，精修外观。生成器和 critic 用同一个采样规则。</p>
+    </div>
+    <aside class="aside"><p>\(\alpha\) 是先验概率的下限。论文用 \(\alpha=0.3\)。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>按拟合难度给 critic 加权</h2>
+      <p>同样的 critic 更新预算，把力气多花在难跟踪的 rollout 上。先把 log-FM 损失减去同噪声区间的滑动平均，得到"相对难度" \(r_i\)；再用一个小 MLP 从学生潜变量的时间动态描述子 \(d_i\) 和噪声嵌入预测它（Huber 损失在线训练），最后把预测值变成均值为 1 的权重：</p>
+      <div class="display">$$w_i=\frac{\exp(\beta\hat r_i)}{B^{-1}\sum_j\exp(\beta\hat r_j)},\qquad \mathcal L_C=\frac1B\sum_i\mathrm{sg}[w_i]\,\ell^{\text{FM}}_i(\phi)+\lambda_{\text{pred}}\mathcal L_{\text{pred}}. \tag{6}$$</div>
+      <p>权重被 stop-gradient，所以预测器只从自己的损失学习，所有辅助模块只在训练时使用。</p>
+    </div>
+    <aside class="aside"><p>和 AMD 的"排斥景观锐化"对照：两者都给 fake 网络的损失加权，AMD 按奖励优势，DyMD 按预测的拟合难度。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">5</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>具身视频基准</th><th>NFE</th><th>R-Bench TAC</th><th>PAI Domain</th><th>PAI Quality</th><th>EZS Domain</th></tr></thead>
+        <tbody>
+          <tr><td>PF-Wan 老师（14B）</td><td>80</td><td>75.3</td><td>89.0</td><td>76.9</td><td>83.2</td></tr>
+          <tr><td>Wan2.1-Fun（1.3B，未蒸馏）</td><td>100</td><td>47.3</td><td>79.0</td><td>75.3</td><td>75.5</td></tr>
+          <tr><td>Base DMD</td><td>4</td><td>34.6</td><td>74.4</td><td>78.1</td><td>73.3</td></tr>
+          <tr><td>DyMD</td><td>4</td><td>44.2</td><td>79.5</td><td>78.1</td><td>76.2</td></tr>
+        </tbody>
+      </table></div>
+      <p>Base DMD 画质（Quality）反而升高，交互保真度却大幅下降；它在 Physics 一项高 1.6 分，是因为近乎静止的输出保持了合理的物理状态，但没有完成指令中的交互。</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>重加噪时间表（critic 不加权）</th><th>R-Bench TAC</th><th>PAI Domain</th></tr></thead>
+        <tbody>
+          <tr><td>Base DMD（flow shift 5）</td><td>34.6</td><td>74.4</td></tr>
+          <tr><td>Shift-25（高噪声质量相近的对照）</td><td>40.0</td><td>77.2</td></tr>
+          <tr><td>老师转向先验</td><td>42.5</td><td>77.9</td></tr>
+          <tr><td>亲和度条件采样</td><td>43.5</td><td>78.5</td></tr>
+        </tbody>
+      </table></div>
+      <p>单纯加强重加噪已经有帮助（支持 mode locking 的分析）；转向先验在相同高噪声质量下更好；按 rollout 自适应最好。critic 加权单独使用 38.3，两者合用 44.2；\(\beta\) 过大（1.0）反而变差，过分关注难样本会损害对普通样本的 score 估计。作为下游动作规划的冻结骨干，两个 WorldArena 任务的平均成功率从 16% 提到 34%。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>弱加噪时老师后验锁在学生样本附近（mode locking），准确的 score 也给不出恢复运动的方向。</span></li>
+      <li><span>用老师速度的转向率构造时间先验，按每个 rollout 的时间亲和度与基础时间表混合。</span></li>
+      <li><span>按预测的拟合难度给 critic 加权，缓解运动强的样本跟踪滞后。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>
