@@ -1,0 +1,79 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">对抗训练 · 第 1 讲 · 2025</p>
+    <h1>APT：<em>对抗后训练，一步生成 720p 视频</em></h1>
+    <p class="lede">APT 不把扩散模型当老师，只把它当初始化，然后直接对真实数据做对抗训练，类似大模型的"后训练"。生成器和判别器都是 8B 的 DiT，合起来可能是迄今最大的 GAN。为了稳住训练：生成器先做一致性蒸馏，判别器用多层特征和时间步集成，再加一个只需前向的近似 R1。结果是一步生成 2 秒 1280×720 24fps 的视频，画面真实感超过 25 步的原模型。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2501.08316" target="_blank" rel="noopener">2501.08316</a></b></span></div>
+    <div class="tagrow"><span>对抗后训练</span><span>近似 R1</span><span>视频</span><span>一步</span></div>
+  </div>
+  <aside class="aside"><p>H100 上一步生成 2 秒 720p 视频的潜变量约需 2 秒；8 卡并行时整条管线（含文本编码和解码）可以实时。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>生成器：先蒸馏，再对抗</h2>
+      <p>直接对扩散模型做对抗训练会崩溃。所以先用均方误差做一致性蒸馏（固定 CFG 7.5 和负提示词），得到 \(\hat G\)。它预测速度，一步样本为 \(\hat x=z-\hat G(z,c,T)\)，非常模糊，但是一个有效的起点：</p>
+      <div class="display">$$G(z,c)=z-\hat G(z,c,T). \tag{1}$$</div>
+      <p>之后只训练一步能力，始终输入最终时间步 \(T\)。</p>
+    </div>
+    <aside class="aside"><p>这和分布层面分支里 Priming 的发现相呼应：好的起点决定了后面的分布训练能否成功。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>判别器的三个设计</h2>
+      <ul class="plain">
+        <li><b>用原扩散模型初始化</b>（而不是蒸馏后的权重），全部参数参与训练，直接在潜空间工作。</li>
+        <li><b>多层特征</b>：在第 16、26、36 层插入只有交叉注意力的块，一个可学习的 token 去查询所有视觉 token，三个输出拼接后投影成一个标量。多层特征改善了结构和构图，用全深度比用一半深度好。</li>
+        <li><b>时间步集成</b>：判别器直接看干净样本，不加噪声（加噪会在生成结果里引入伪影）。但扩散预训练在 \(t=0\) 时没有意义，直接用 \(t=0\) 会崩，于是对随机时间步取平均：</li>
+      </ul>
+      <div class="display">$$D(x,c)=\mathbb E_{t\sim\text{shift}(\mathcal U(0,T),s)}\big[\hat D(x,t,c)\big],\qquad \text{shift}(t,s)=\frac{st}{1+(s-1)t}, \tag{2}$$</div>
+      <p>图像取 \(s=1\)，视频取 \(s=12\)。实现时每个样本只抽一个 \(t\)。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>近似 R1</h2>
+      <p>R1 需要二阶梯度，而 FSDP、梯度检查点、FlashAttention 等都不支持双重反传。APT 用一个小扰动的有限差分代替：</p>
+      <div class="display result">$$\mathcal L_{aR1}=\big\|D(x,c)-D(\mathcal N(x,\sigma I),c)\big\|_2^2, \tag{3}$$</div>
+      <p>鼓励判别器在真实样本与其扰动上的输出接近，等价于压低真实样本处的梯度。\(\lambda=100\)，图像 \(\sigma=0.01\)，视频 \(\sigma=0.1\)，每一步判别器更新都加。没有它，判别器损失迅速趋于零，生成器只会输出色块。</p>
+      <p>训练细节也很"后训练"：图像阶段批大小 9062、学习率 5e-6，约 350 次生成器更新后取 EMA；视频阶段 1024 张 H100、批 2048，只训 300 次更新。优化器是 RMSProp（相当于 \(\beta_1=0\) 的 Adam），无权重衰减、无梯度裁剪，全程 BF16。</p>
+    </div>
+    <aside class="aside"><p>这个技巧后来被 SeedVR2 推广到 R2，AFM 也直接采用。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>结果与分析</h2>
+      <p>论文主要用人评（视觉保真度、结构完整性、文本对齐）。和 25 步原模型比，所有一步方法在三项上都有退化，<b>只有 APT 在视觉保真度上反而更好</b>。在一步图像生成的对比中，绝对偏好排第二（仅次于 FLUX-Schnell），扣除基础模型强弱后的相对偏好排第一。视频上，一步和两步结果在视觉保真度上优于原模型，但结构和文本对齐有退化，且视频的结构退化比图像更明显。</p>
+      <h3>三个分析</h3>
+      <ul class="plain">
+        <li><b>画面为什么更好</b>：主要是消除了 CFG 带来的过曝和过饱和。APT 从真实数据学习，分布更接近真实。</li>
+        <li><b>结构为什么退化</b>：在噪声空间插值观察，结构错误多发生在两个模式之间的过渡处。扩散模型在模式间切换得很陡，一步生成器容量不足，做不出这么陡的切换。（见导论的实验。）</li>
+        <li><b>文本对齐为什么变差</b>：CFG 会让生成分布比真实数据"更对齐文本"、更典型。APT 从真实分布学，没有了 CFG 的这种加强。</li>
+      </ul>
+    </div>
+    <aside class="aside"><p>一步模型也能零样本做两步推理、细节更好；但更多步会出伪影。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>扩散模型只作初始化，对真实数据做对抗后训练，学生可以在真实感上超过原模型。</span></li>
+      <li><span>稳定化：一致性蒸馏的生成器起点、多层特征和时间步集成的判别器、只需前向的近似 R1。</span></li>
+      <li><span>代价：结构完整性（模式切换处）和文本对齐（缺少 CFG 的加强）退化。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

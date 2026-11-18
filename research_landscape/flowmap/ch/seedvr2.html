@@ -1,0 +1,80 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">对抗训练 · 第 2 讲 · 2025</p>
+    <h1>SeedVR2：<em>把 APT 用到一步视频修复</em></h1>
+    <p class="lede">视频修复（去模糊、去噪、超分）也被扩散模型主导，但几十步采样在高分辨率长视频上代价很高。SeedVR2 按 APT 的思路把视频修复模型对抗后训练成一步模型，并针对条件生成做了三处改进：适应任意分辨率的窗口注意力、更稳的损失组合（RpGAN + 近似 R1/R2）、用判别器特征代替 LPIPS 的特征匹配损失。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2506.05301" target="_blank" rel="noopener">2506.05301</a></b></span><span>比多步扩散修复方法 <b>快 4 倍以上</b></span></div>
+    <div class="tagrow"><span>视频修复</span><span>RpGAN</span><span>近似 R2</span><span>特征匹配</span></div>
+  </div>
+  <aside class="aside"><p>和生成任务相比，修复任务有低质量视频作为强条件，作者从对抗训练一开始就没有观察到模式坍缩。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>为什么不用蒸馏</h2>
+      <p>多数一步图像修复方法从预训练老师蒸馏，受老师上限约束；在视频上，老师的计算成本更是难以承受。另一些方法用冻结的扩散先验（加 LoRA）作隐式老师，但现有视频扩散模型作为先验能力有限。SeedVR2 选择不依赖冻结先验，整网对抗训练，以减少继承的偏差。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>自适应窗口注意力</h2>
+      <p>SeedVR 用固定大小的窗口注意力，在训练没见过的高分辨率（如 1080p）下，窗口重叠处出现明显的边界伪影。SeedVR2 让窗口大小随输入分辨率变化：训练时按特征尺寸的固定划分数计算窗口；测试时先算一个与训练分辨率面积相同、宽高比与输入一致的"代理分辨率"，再据此决定窗口大小，</p>
+      <div class="display">$$\tilde d_h=\sqrt{d_hd_w\cdot\hat d_h/\hat d_w},\qquad \tilde d_w=\sqrt{d_hd_w\cdot\hat d_w/\hat d_h}. \tag{1}$$</div>
+      <p>这样训练与测试的窗口配置保持一致，高分辨率下的边界伪影大幅减轻。</p>
+    </div>
+    <aside class="aside"><p>这一部分是修复任务特有的工程问题，与"少步"本身关系不大，但说明了一步模型在部署时会遇到的分辨率泛化问题。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>训练流程的改进</h2>
+      <p><b>渐进蒸馏打底</b>：直接从多步模型做对抗训练，差距太大，会损害修复能力。先从 64 步开始，以步长 2 渐进蒸馏到 1 步，每次约 1 万次迭代、用均方误差。还据此从 7B 得到了一个性能相当的 3B 模型。训练数据的时长也从图像逐步增加到不同帧数的视频。</p>
+      <p><b>损失</b>：把 APT 的非饱和损失换成相对论式 RpGAN，以避免模式丢失；再加一个近似 R2，惩罚生成样本处的判别器梯度：</p>
+      <div class="display">$$\mathcal L_{aR2}=\big\|D(\hat x,c)-D(\mathcal N(\hat x,\sigma I),c)\big\|_2^2. \tag{2}$$</div>
+      <p><b>特征匹配</b>：修复任务常用 L1 + LPIPS 平衡感知与失真，但 LPIPS 要先解码到像素空间，代价太大。改用判别器第 16、26、36 层的特征做 L1 匹配：</p>
+      <div class="display">$$\mathcal L_F=\frac13\sum_{i\in\{16,26,36\}}\big\|D^F_i(\hat x,c)-D^F_i(x,c)\big\|_1. \tag{3}$$</div>
+      <p>更新生成器时 L1、特征匹配、GAN 损失权重都是 1；更新判别器时近似 R1、R2 的权重都是 1000。</p>
+    </div>
+    <aside class="aside"><p>判别器在这里同时充当了 LPIPS 里 VGG 网络的角色：它的特征本身就是一个学到的感知度量。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>结果与局限</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>YouHQ40 消融（各训 2 万次）</th><th>PSNR ↑</th><th>LPIPS ↓</th><th>DISTS ↓</th></tr></thead>
+        <tbody>
+          <tr><td>非饱和 + R1（APT 原配置）</td><td>22.55</td><td>0.310</td><td>0.136</td></tr>
+          <tr><td>RpGAN + R1 + R2</td><td>22.56</td><td>0.278</td><td>0.109</td></tr>
+          <tr><td>+ L1</td><td>22.91</td><td>0.251</td><td>0.099</td></tr>
+          <tr><td>+ 特征匹配</td><td>22.91</td><td>0.244</td><td>0.092</td></tr>
+          <tr><td>+ 渐进训练</td><td>23.96</td><td>0.227</td><td>0.097</td></tr>
+        </tbody>
+      </table></div>
+      <p>RpGAN + R1 + R2 在感知指标上明显更好，而且长时间训练不再坍缩（APT 配置长训后会坍缩）。性能与多步的 SeedVR 相当，速度快 4 倍以上。</p>
+      <p>局限：因果视频 VAE 编解码耗时是常见 VAE 的 4 倍以上，100 帧 720p 视频中 VAE 占总时间 95% 以上，一步扩散后瓶颈转移到了 VAE；对重度退化和大运动不够鲁棒；对轻度退化的输入（如 AIGC 视频）会过度生成细节，结果过锐。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>APT 的对抗后训练迁移到条件很强的视频修复：先渐进蒸馏到一步，再对抗训练。</span></li>
+      <li><span>RpGAN + 近似 R1/R2 让长时间训练不坍缩；判别器特征匹配替代昂贵的 LPIPS。</span></li>
+      <li><span>一步之后，VAE 成为新的速度瓶颈。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

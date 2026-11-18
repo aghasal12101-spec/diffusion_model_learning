@@ -1,0 +1,86 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">对抗训练 · 第 0 讲 · 导论</p>
+    <h1>判别器回来了：<em>对抗训练与少步生成</em></h1>
+    <p class="lede">GAN 天生就是一步生成器，但大规模训练不稳定，曾被扩散模型取代。2025 年起它以两种身份回到少步生成：一是对预训练扩散模型做"对抗后训练"，直接拿真实数据当监督，不再受老师上限约束；二是和 flow 结合，从头训练一步模型。这一讲讲清 GAN 的老问题在今天以什么形式出现，以及这一支是怎么解决的。</p>
+    <div class="byline"><span>前置 <b>GAN 的基本形式</b></span><span>实验 <b>1 个</b></span></div>
+  </div>
+  <aside class="aside"><p>前面几个分支里判别器已经出现过很多次：DMD2 的 GAN 项、AdvDMD 的对抗奖励、Decoupled DMD 的 GAN 正则。这一支的方法以对抗目标为主角。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>对抗目标监督的是什么</h2>
+      <p>生成器 \(G\) 把噪声 \(z\) 推成样本，判别器 \(D\) 区分真实与生成。非饱和形式为</p>
+      <div class="display">$$\mathcal L_D=-\mathbb E_x\log\sigma(D(x))-\mathbb E_z\log\big(1-\sigma(D(G(z)))\big),\qquad \mathcal L_G=-\mathbb E_z\log\sigma(D(G(z))). \tag{1}$$</div>
+      <p>和前面几个分支对比，它有三个特点：</p>
+      <ul class="plain">
+        <li><b>直接用真实数据</b>：不需要老师的轨迹或 score，所以学生有可能超过老师（APT 在画面真实感上就超过了原模型）。</li>
+        <li><b>只约束分布，不约束映射</b>：判别器只看 \(G(z)\) 的分布像不像数据，不管哪个 \(z\) 被送到哪里。满足要求的映射有无穷多个。</li>
+        <li><b>一步、无需时间步</b>：不像一致性模型要在所有时间点上传播自洽，容量全部用在一步映射上。</li>
+      </ul>
+    </div>
+    <aside class="aside"><p>相对论式 GAN（RpGAN）把损失写成 \(f(D(x)-D(G(z)))\)，比较真假样本的相对得分。SeedVR2、AFM 都改用它，以缓解模式丢失。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>映射不唯一，以及容量的代价</h2>
+      <p>Flow matching 有唯一的真值：插值决定了概率流。GAN 没有：任意一个把高斯推成数据分布的映射都是最优解。AFM 认为这正是 GAN 难训的一个关键原因：生成器可以在不同映射之间"漂移"。</p>
+      <p>不同映射的难度也不同。数据是多峰的，映射必须在某些 \(z\) 处从一个峰"跳"到另一个峰。网络容量有限时，陡峭的跳变会被抹平，在峰之间留下样本。APT 在图像上观察到的正是这个：结构错误常出现在噪声插值时两个模式之间的过渡处。</p>
+
+      <figure class="lab" data-lab="transport" data-map="perm" data-h="0">
+        <figcaption>目标是三个峰。先看<b>"打乱的映射"</b>：\(h=0\) 时推出的直方图与目标完全吻合，它是一个合格的 GAN 解，但映射里有很多跳变，传输代价也大。切到<b>"单调映射"</b>：分布同样正确，代价最小，跳变只有两处，这就是最优传输映射。然后把 \(h\) 调到 0.2 左右，模拟容量有限的生成器：打乱的映射在峰之间漏出大量样本，单调映射也会漏，但少得多。</figcaption>
+      </figure>
+    </div>
+    <aside class="aside">
+      <p>实验里"容量有限"用对 \(z\) 做高斯平滑来模拟：平滑后的函数无法表示陡峭的跳变。真实网络的归纳偏置更复杂，这里只取"难以表示急剧变化"这一点。</p>
+      <p>一维时最优传输映射就是按分位数配对，\(G(z)=F_p^{-1}(\Phi(z))\)。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>稳定性：梯度惩罚</h2>
+      <p>GAN 的经典稳定手段是限制判别器在数据附近的梯度。R1 惩罚真实样本处的梯度，R2 惩罚生成样本处的梯度：</p>
+      <div class="display">$$\mathcal L_{R1}=\mathbb E_x\|\nabla_xD(x)\|^2,\qquad \mathcal L_{R2}=\mathbb E_z\|\nabla_{G(z)}D(G(z))\|^2. \tag{2}$$</div>
+      <p>它们需要二阶反传，而 FSDP、FlashAttention、梯度检查点都不支持。APT 提出用有限差分近似：\(\|D(x)-D(x+\sigma\epsilon)\|^2\)，只要两次前向。这个技巧被后来的 SeedVR2、AFM 沿用。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>这一支的四篇</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>论文</th><th>起点</th><th>核心想法</th></tr></thead>
+        <tbody>
+          <tr><td>APT（2025）</td><td>8B 扩散模型 + 一致性蒸馏</td><td>直接对真实数据做对抗后训练；近似 R1；一步 720p 视频</td></tr>
+          <tr><td>SeedVR2（2025）</td><td>视频修复扩散模型</td><td>APT 用于一步视频修复；RpGAN、近似 R2、特征匹配损失</td></tr>
+          <tr><td>AFM（2025）</td><td>从头训练</td><td>对抗目标 + 最优传输正则，学唯一的确定性 OT 映射</td></tr>
+          <tr><td>NextGAN（2026）</td><td>预训练生成器（最大 14B）</td><td>判别器的输入梯度回归"真实 − 生成"的位移</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <aside class="aside"><p>NextGAN 的判别器训练与分布层面分支的思路很接近：都在构造"生成样本应该往哪移"的场。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>对抗目标直接用真实数据、天然一步，但只约束分布、不约束映射。</span></li>
+      <li><span>映射不唯一会让训练漂移；容量有限时，陡峭的模式切换会产生峰之间的错误样本。</span></li>
+      <li><span>大规模训练靠梯度惩罚稳定；有限差分近似让它能在现代训练框架里使用。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

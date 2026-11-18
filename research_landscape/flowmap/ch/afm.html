@@ -1,0 +1,90 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">对抗训练 · 第 3 讲 · ICML 2026</p>
+    <h1>Adversarial Flow Models：<em>对抗目标 + 最优传输</em></h1>
+    <p class="lede">AFM 认为 GAN 难训的一个关键原因是对抗目标没有唯一的最优解：它只要求分布对，不管 \(z\) 被送到哪里，生成器可以在无数个合格映射之间漂移。加一个最优传输正则 \(\mathbb E\|G(z)-z\|^2\)，就把解偏向唯一的 OT 映射。这样的模型既是 GAN（对抗训练、一步生成），又是 flow（确定性传输，可以推广到多步）。标准 DiT 上从头训练，ImageNet 256 一步 FID 2.38。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2511.22475" target="_blank" rel="noopener">2511.22475</a></b></span><span>ImageNet 256 <b>XL/2 一步 2.38 · 112 层一步 1.94</b></span></div>
+    <div class="tagrow"><span>最优传输正则</span><span>Brenier 定理</span><span>梯度归一化</span><span>从头训练</span></div>
+  </div>
+  <aside class="aside"><p>作者报告：换成标准 transformer 结构时，普通 GAN 训练会直接发散；以往从头训练的 GAN 往往依赖非标准结构或冻结的特征网络。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>基础：相对论 GAN + 近似梯度惩罚</h2>
+      <p>对抗目标用相对论形式 \(f(a,b)=-\log\sigma(a-b)\)：</p>
+      <div class="display">$$\mathcal L^D_{\text{adv}}=\mathbb E\,f\big(D(x),D(G(z))\big),\qquad \mathcal L^G_{\text{adv}}=\mathbb E\,f\big(D(G(z)),D(x)\big). \tag{1}$$</div>
+      <p>判别器加 R1、R2 梯度惩罚（用 APT 的有限差分近似，\(\epsilon=0.01\)，只在 25% 的样本上计算），再加一个 logit 居中惩罚 \(\mathbb E[(D(x)+D(G(z)))^2]\)，防止相对论设置下 logit 无界漂移。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>单步：学唯一的 OT 映射</h2>
+      <p>要求噪声与数据同维度，\(G:\mathbb R^n\to\mathbb R^n\)。由 Brenier 定理，源分布绝对连续（如高斯）且代价为二次时，存在唯一的最优传输映射</p>
+      <div class="display">$$G^\ast=\arg\min_G\int\|G(z)-z\|_2^2\,\mathrm dz\quad\text{s.t. } G_\#\mathcal N=p_{\text{data}}. \tag{2}$$</div>
+      <p>对抗目标负责"合格"（推前分布正确），一个最优传输损失负责在合格的映射里选代价最小的那个：</p>
+      <div class="display result">$$\mathcal L^G_{\text{AF}}=\mathcal L^G_{\text{adv}}+\lambda_{\text{ot}}\,\mathbb E_z\Big[\tfrac1n\|G(z)-z\|_2^2\Big]. \tag{3}$$</div>
+      <p>实践中 OT 损失会和对抗损失竞争，把解往恒等映射 \(G(z)=z\) 拉：\(\lambda_{\text{ot}}\) 太小陷入局部极小，太大则破坏分布匹配。所以让它随训练衰减。一维混合高斯上，AFM 在不同随机初始化下总是学到同一个映射，普通 GAN 每次学到的映射都不同。</p>
+
+      <figure class="lab" data-lab="transport" data-map="ot" data-h="0.15">
+        <figcaption>一维版本。<b>单调映射</b>就是 OT 映射：传输代价最小，只在峰与峰之间跳两次。切到<b>打乱的映射</b>：推前分布一样正确（把 \(h\) 拖到 0 看直方图），但代价大得多，跳变多。在 \(h>0\)（容量有限）时，后者在峰之间漏出的样本明显更多。OT 正则不仅让解唯一，也让映射更容易被有限容量的网络表示。</figcaption>
+      </figure>
+    </div>
+    <aside class="aside">
+      <p>"OT 映射更容易学"是本讲义从实验得出的解读；论文强调的是唯一性带来的训练稳定性。</p>
+      <p>和 flow matching 的区别：flow matching 也确定一个映射（ODE 终点），但它不是 OT 映射，且一步时离散化误差大。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>多步、判别器与梯度归一化</h2>
+      <p><b>多步</b>：生成器接受源、目标时间 \(G(x_s,s,t)\)，判别器接受目标时间 \(D(x_t,t)\)；\(x_s,x_t\) 由独立抽样的 \(x,z\) 插值得到。OT 损失除以 \(w(s,t)=\max(|s-t|,0.001)\)。\(s,t\) 接近时像 flow matching，远时像轨迹模型；也可以只训练推理需要的几个固定时间步。</p>
+      <p><b>判别器不能看源样本</b>：写成 \(D(x,z)\) 是错的。训练时 \(x\) 与 \(z\) 独立抽样，这等于告诉判别器"每个 \(z\) 都应该和每个 \(x\) 配对"，而生成器只能给出一个映射，目标无法满足，训练会振荡或发散。</p>
+      <p><b>梯度归一化</b>：生成器梯度是对抗梯度和 OT 梯度之和，而对抗梯度的大小随结构、初始化、惩罚强度变化很大，导致 \(\lambda_{\text{ot}}\) 难以跨模型迁移。于是在 \(G(z)\) 和 \(D\) 之间插一个算子：前向是恒等，反向时把对抗梯度除以它范数的 EMA（相当于把 Adam 的做法搬到反传路径上），归一化到单位尺度。</p>
+      <p><b>引导</b>：在单步模型上直接加分类器梯度几乎没有效果，因为类别分离良好时，分类器在干净样本上的梯度接近零。AFM 改用时间条件的分类器：把生成样本插值到随机时间 \(t'\) 再求分类梯度，效果接近 CFG，因为 CFG 的作用本来就是沿流累积起来的。</p>
+    </div>
+    <aside class="aside"><p>这一点和"一步模型的引导缺口"直接相关，跨模态分支的 Variational Flow Maps 会再讨论。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>ImageNet 256，一步</th><th>参数量</th><th>FID</th></tr></thead>
+        <tbody>
+          <tr><td>MeanFlow-XL/2</td><td>676M</td><td>3.43</td></tr>
+          <tr><td>AlphaFlow-XL/2（同期）</td><td>676M</td><td>2.81</td></tr>
+          <tr><td>StyleGAN-XL</td><td>166M</td><td>2.30</td></tr>
+          <tr><td>AFM-B/2</td><td>130M</td><td>3.05</td></tr>
+          <tr><td>AFM-XL/2</td><td>673M</td><td>2.38</td></tr>
+          <tr><td>AFM 56 层 / 112 层（深度重复，一步）</td><td>—</td><td>2.08 / 1.94</td></tr>
+        </tbody>
+      </table></div>
+      <p>B/2 模型接近 XL/2 的一致性类模型，作者归因于不必把容量花在其它时间步上。消融：没有 OT 损失时无论梯度惩罚多大，训练都发散；\(\lambda_{\text{ot}}\) 从 0.2 余弦衰减到 0.01 时 FID 8.51，保持 0.2 不变则为 29.4。不加引导时，1 步、2 步模型就优于同潜空间下 250 步以上的 flow matching。作者推测这是因为判别器是学到的感知度量，而且对抗目标更接近 JS 散度，对离群点不敏感。</p>
+      <p>深度重复：把 transformer 块重复使用、端到端训练一步模型，不需要中间监督，56 层和 112 层的一步模型优于 28 层的 2 步和 4 步模型。</p>
+    </div>
+    <aside class="aside"><p>任意步训练比固定步数训练差，因为容量和批量被分散。作者认为实际应用中通常只需最优化某个固定步数，所以这不构成大问题。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>对抗目标只约束分布，不约束映射；OT 正则把解选为唯一的最优传输映射，训练因此稳定。</span></li>
+      <li><span>梯度归一化让 \(\lambda_{\text{ot}}\) 可以跨模型迁移；判别器不能以源样本为条件。</span></li>
+      <li><span>标准 DiT 从头训练，一步 FID 2.38；深度重复的一步模型优于同等参数的多步模型。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

@@ -1,0 +1,70 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">对抗训练 · 第 5 讲 · 收束</p>
+    <h1>总结：<em>给判别器更多结构</em></h1>
+    <p class="lede">四篇论文的共同方向是：不再只让判别器"打分"，而是给对抗训练加上更多结构：好的起点（APT、SeedVR2）、唯一的目标映射（AFM）、直接监督的梯度场（NextGAN）。这一讲做对照，并把对抗训练放回整个少步生成的版图。</p>
+    <div class="byline"><span>覆盖 <b>4 篇论文</b></span></div>
+  </div>
+  <aside class="aside"></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>对照表</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>论文</th><th>起点</th><th>判别器 / 损失</th><th>稳定性来源</th><th>代表结果</th></tr></thead>
+        <tbody>
+          <tr><td>APT</td><td>一致性蒸馏后的 8B DiT</td><td>非饱和 GAN，多层特征，时间步集成</td><td>近似 R1</td><td>一步 720p 视频</td></tr>
+          <tr><td>SeedVR2</td><td>渐进蒸馏到一步的修复模型</td><td>RpGAN + 特征匹配 + L1</td><td>近似 R1 + R2</td><td>快 4 倍以上的视频修复</td></tr>
+          <tr><td>AFM</td><td>从头</td><td>RpGAN + OT 正则</td><td>唯一的 OT 映射、梯度归一化</td><td>ImageNet 一步 2.38</td></tr>
+          <tr><td>NextGAN</td><td>预训练生成器</td><td>势函数梯度回归位移</td><td>梯度能量项、冻结特征空间</td><td>ImageNet 一步 1.54 / 1.36</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>放回整个版图</h2>
+      <ul class="plain">
+        <li><b>和分布匹配蒸馏</b>：DMD2 早已把 GAN 项当作补充（弥补老师误差），AdvDMD 把判别器当奖励。APT 走到另一端：干脆不要老师。</li>
+        <li><b>和分布层面从头训练</b>：NextGAN 的位移场、Drifting 的漂移场、W-Flow 的 Sinkhorn 速度，本质都是"生成样本该往哪移"的向量场，区别在于用核、OT 还是神经网络势函数来估计。</li>
+        <li><b>和 flow 一族</b>：AFM 证明对抗模型也可以是 flow：学确定性的 OT 映射，并推广到多步。Rectified flow（下一个分支）也在追求"直的、OT 一样的"映射，只是用回归而不是对抗。</li>
+        <li><b>共同的弱点</b>：APT 的结构退化、文本对齐变差；一步模型在模式切换处容量不足（见导论的实验），这在所有一步方法里都存在。</li>
+      </ul>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>还没解决的问题</h2>
+      <ul class="plain">
+        <li><b>没有 CFG 的对齐。</b>对真实数据做对抗训练会失去 CFG 的"超典型"效果，文本对齐变差。AFM 的时间条件分类器引导是一种答案，在大规模文生图上还没验证。</li>
+        <li><b>容量与模式切换。</b>结构错误集中在模式过渡处。更深的网络（AFM 的深度重复）有帮助，代价是推理变慢。最优的"深度 vs 步数"取舍还不清楚。</li>
+        <li><b>特征空间的偏差。</b>NextGAN、Priming 等都依赖冻结的特征编码器，而评测也在特征空间（FID）。是否在优化指标的问题同样存在。</li>
+        <li><b>GAN 理论与实践的距离。</b>NextGAN 的生成器更新并不是其散度的完整梯度（走廊测度随生成器变化）；AFM 的 OT 正则在有限 \(\lambda\) 下也不严格保证有效映射。</li>
+      </ul>
+      <p>适合小算力的切入点：在二维或一维混合高斯上，比较普通 GAN、AFM（OT 正则）与 NextGAN（位移场判别器）的映射稳定性和模式分配；或者在 CIFAR-10 上测试"OT 正则 + 小网络"能否减少模式之间的错误样本。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>全程小结</h2>
+    <ol>
+      <li><span>对抗训练直接用真实数据、天然一步，能超过老师，但只约束分布、不约束映射。</span></li>
+      <li><span>稳定性来自结构：好的初始化、近似梯度惩罚、唯一的 OT 映射、被直接监督的梯度场。</span></li>
+      <li><span>主要代价是结构完整性与文本对齐，这与一步生成器在模式切换处的容量限制有关。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

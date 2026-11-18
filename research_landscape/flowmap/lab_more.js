@@ -126,7 +126,75 @@
     return { redraw: draw };
   }
 
+  /* ======================================================
+     实验：同一个分布，不同的传输映射（GAN 的不唯一性与容量）
+     ====================================================== */
+  function labTransport(fig) {
+    const S = shell(fig, "实验 · 把高斯噪声推成三峰分布的不同映射");
+    const box = el("div", "lab-single"); box.style.maxWidth = "none"; S.plots.appendChild(box);
+    box.appendChild(el("span", "lab-sub", "映射 G(z)：横轴是噪声 z，纵轴是输出 x"));
+    const P1 = Plot(canvas(box, 560, 300, "传输映射曲线"), 560, 300, 1);
+    box.appendChild(el("span", "lab-sub", "G(z) 推出的分布（直方图）与目标 p（灰色）"));
+    const P2 = Plot(canvas(box, 560, 180, "推前分布直方图"), 560, 180, 1);
+    const sMap = seg([["ot", "单调映射（最优传输）"], ["perm", "打乱的映射"]], fig.dataset.map || "ot");
+    const sH = slider("生成器的平滑程度 h（0 = 无限容量）", 0, 0.4, 0.01, +(fig.dataset.h || 0));
+    S.ctl.append(el("span", "lab-ctl-name", "映射"), sMap.el, sH.el, legend([["muted", "目标分布 p"], ["term-a", "生成器 G"], ["term-b", "落在峰之间的样本", "dot"]]));
+    // 目标：三峰混合
+    const comp = [[-2.4, 0.3, 0.35], [0, 0.4, 0.35], [2.4, 0.3, 0.35]];
+    const gauss = (x, m, s) => Math.exp(-0.5 * ((x - m) / s) ** 2) / (s * Math.sqrt(2 * Math.PI));
+    const pd = x => comp.reduce((a, [m, w, s]) => a + w * gauss(x, m, s), 0);
+    const GX = Array.from({ length: 2401 }, (_, i) => -6 + i * 0.005), cdf = [];
+    let acc = 0; GX.forEach((x, i) => { acc += pd(x) * 0.005; cdf.push(acc); });
+    const qf = u => { u = Math.min(Math.max(u, 1e-6), 1 - 1e-6) * acc; let lo = 0, hi = GX.length - 1; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (cdf[m] < u) lo = m; else hi = m; } return GX[hi]; };
+    const Phi = z => 0.5 * (1 + erf(z / Math.SQRT2));
+    function erf(x) { const s = Math.sign(x); x = Math.abs(x); const t = 1 / (1 + 0.3275911 * x); const y = 1 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * Math.exp(-x * x); return s * y; }
+    // 打乱：把 u = Φ(z) 分成 6 段并换位，推前分布不变
+    const PERM = [3, 0, 5, 1, 4, 2];
+    const permU = u => { const k = Math.min(5, Math.floor(u * 6)); return (PERM[k] + (u * 6 - k)) / 6; };
+    const T = z => sMap.v === "ot" ? qf(Phi(z)) : qf(permU(Phi(z)));
+    const GH = Array.from({ length: 31 }, (_, i) => { const e = -3 + i * 0.2; return [e, Math.exp(-0.5 * e * e)]; });
+    const gw = GH.reduce((a, [, w]) => a + w, 0);
+    const G = z => sH.v <= 0 ? T(z) : GH.reduce((a, [e, w]) => a + w * T(z + sH.v * e), 0) / gw;
+    const inGap = x => Math.min(...comp.map(([m]) => Math.abs(x - m))) > 0.75;
+    function draw() {
+      const ZS = Array.from({ length: 601 }, (_, i) => -3 + i * 0.01), xs = ZS.map(G);
+      // 映射曲线
+      let ctx = P1.ctx, W = P1.W, H = P1.H;
+      const X = z => 40 + (z + 3) / 6 * (W - 60), Y = x => H - 16 - (x + 3.6) / 7.2 * (H - 28);
+      ctx.fillStyle = css("paper"); ctx.fillRect(0, 0, W, H);
+      comp.forEach(([m, , s]) => { ctx.fillStyle = alpha(css("muted"), 0.13); ctx.fillRect(40, Y(m + 2 * s), W - 60, Y(m - 2 * s) - Y(m + 2 * s)); });
+      ctx.strokeStyle = css("rule"); ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(X(-3), Y(-3)); ctx.lineTo(X(3), Y(3)); ctx.setLineDash([3, 4]); ctx.stroke(); ctx.setLineDash([]);
+      ctx.beginPath(); ZS.forEach((z, i) => { const y = Y(Math.max(-3.6, Math.min(3.6, xs[i]))); i ? ctx.lineTo(X(z), y) : ctx.moveTo(X(z), y); }); ctx.strokeStyle = css("term-a"); ctx.lineWidth = 2; ctx.stroke();
+      P1.text("z", W - 14, H - 4, css("muted")); P1.text("x", 8, 14, css("muted"));
+      [-2.4, 0, 2.4].forEach(m => P1.text(String(m), 6, Y(m) + 4, css("muted")));
+      // 直方图
+      const R = rng(9), N = 6000, samp = Array.from({ length: N }, () => G(R.n()));
+      ctx = P2.ctx; W = P2.W; H = P2.H;
+      const bx = x => (x + 4) / 8 * W, nb = 80, bins = new Array(nb).fill(0);
+      samp.forEach(x => { const k = Math.floor((x + 4) / 8 * nb); if (k >= 0 && k < nb) bins[k]++; });
+      const dens = bins.map(c => c / N / (8 / nb)), ymax = 1.15 * Math.max(...dens, pd(0));
+      const Yh = y => H - 14 - y / ymax * (H - 22);
+      ctx.fillStyle = css("paper"); ctx.fillRect(0, 0, W, H);
+      ctx.beginPath(); ctx.moveTo(bx(-4), Yh(0)); for (let x = -4; x <= 4; x += 0.02) ctx.lineTo(bx(x), Yh(pd(x))); ctx.lineTo(bx(4), Yh(0)); ctx.closePath(); ctx.fillStyle = alpha(css("muted"), 0.28); ctx.fill();
+      dens.forEach((d, k) => { const x0 = -4 + k * 8 / nb, mid = x0 + 4 / nb; ctx.fillStyle = inGap(mid) ? alpha(css("term-b"), 0.85) : alpha(css("term-a"), 0.55); ctx.fillRect(bx(x0) + 0.5, Yh(d), W / nb - 1, Yh(0) - Yh(d)); });
+      // 度量
+      const gap = samp.filter(inGap).length / N;
+      let cost = 0, jumps = 0; const R2 = rng(13);
+      for (let i = 0; i < 4000; i++) { const z = R2.n(), x = G(z); cost += (x - z) ** 2 / 4000; }
+      { const ts = ZS.map(T); let inRun = false; for (let i = 1; i < ZS.length; i++) { const big = Math.abs(ts[i] - ts[i - 1]) > 0.12; if (big && !inRun) jumps++; inRun = big; } }
+      const pGap = (() => { let s = 0; for (let x = -6; x <= 6; x += 0.005) if (inGap(x)) s += pd(x) * 0.005; return s; })();
+      S.read.innerHTML = num("平均传输代价 E[(G(z) − z)²]", fmt(cost, 2), "ta") +
+        num("落在峰之间的样本比例（目标本身约 " + (pGap * 100).toFixed(1) + "%）", (gap * 100).toFixed(1) + "%", gap > 2 * pGap + 0.01 ? "tb" : "") +
+        num("映射本身的跳变次数（从一个峰跳到另一个峰）", String(jumps)) +
+        `<p class="lab-note">h = 0 时两种映射推出的分布完全一样，判别器分不出来，都是 GAN 的最优解。但单调映射的传输代价最小，这就是最优传输映射（一维时按分位数配对）。把 h 调大，模拟容量有限、只能表示平滑函数的生成器：映射里每一处陡峭的跳变都会被抹平，在峰之间留下样本。</p>`;
+    }
+    sMap.on(draw); sH.inp.addEventListener("input", () => { clearTimeout(sH._t); sH._t = setTimeout(draw, 40); });
+    draw();
+    return { redraw: draw };
+  }
+
   FL._more = { ode, cons, vel, postSample };
+  FL.register("transport", labTransport);
   FL.register("cttarget", labCTTarget);
   FL.register("divergence", labDivergence);
 })();

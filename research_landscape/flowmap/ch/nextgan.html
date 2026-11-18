@@ -1,0 +1,93 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">对抗训练 · 第 4 讲 · 2026</p>
+    <h1>NextGAN：<em>直接监督判别器的梯度</em></h1>
+    <p class="lede">普通 GAN 监督的是判别器的<b>值</b>（真样本高、假样本低），但生成器真正用到的是判别器的<b>梯度</b>，而梯度从来没有被直接指定过。NextGAN 让一个标量势函数的输入梯度去回归"真实特征 − 生成特征"的位移，位置取在两者之间的随机插值点上。这个回归恰好等价于一个带梯度能量惩罚的对抗目标。ImageNet 一步 FID 1.54（对抗形式 1.36），并能改造 14B 的视频模型。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2611.06270" target="_blank" rel="noopener">2611.06270</a></b></span><span>ImageNet 256 <b>一步 1.54 · 对抗形式 1.36</b></span></div>
+    <div class="tagrow"><span>位移场回归</span><span>势函数</span><span>负 Sobolev 范数</span><span>冻结特征空间</span></div>
+  </div>
+  <aside class="aside"><p>不需要在线老师的 score，也不需要老师轨迹，只需要真实数据和一个冻结的特征编码器。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>在特征空间里随机配对</h2>
+      <p>取一个真实样本 \(\bar x_r\) 及其条件 \(c\)，独立地抽噪声生成 \(\bar x_p=g_\theta(z,c)\)。用冻结的表示 \(f\) 映到特征空间 \(x_r=f(\bar x_r,c)\)、\(x_p=f(\bar x_p,c)\)，然后</p>
+      <div class="display">$$\Delta=x_r-x_p,\qquad x_\alpha=(1-\alpha)x_p+\alpha x_r,\qquad \alpha\sim\mathcal U(0,1). \tag{1}$$</div>
+      <p>每一对都是"生成分布与数据分布差在哪"的一个带噪观测。配对是随机的，不要求是最优传输配对。</p>
+    </div>
+    <aside class="aside"><p>和分布匹配蒸馏分支 Data-Forcing 一讲对照：那里也是把生成样本与随机配对的真实样本放在一起，但用的是老师的 score。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>判别器学一个位移场</h2>
+      <p>判别器是一个标量势函数 \(u_\phi(x,c)\)，它的梯度 \(\nabla_xu_\phi\) 就是引导场。训练目标是让梯度回归位移：</p>
+      <div class="display result">$$\mathcal L_{\text{field}}(\phi)=\tfrac12\,\mathbb E\big\|\nabla_xu_\phi(x_\alpha,c)-\Delta\big\|_2^2. \tag{2}$$</div>
+      <p>平方回归得到条件均值 \(v_\theta(x,c)=\mathbb E[X_r-X_p\mid X_\alpha=x,C=c]\)（限于势函数的梯度时，是它的保守部分的投影）。关键性质：当两个分布相同时，交换端点并把 \(\alpha\) 换成 \(1-\alpha\) 不改变查询点、却把目标取反，所以条件均值为零。个别配对的位移有噪声，但生成样本不会被直接回归到随机分配的真实样本上去。</p>
+      <h3>它是一个对抗目标</h3>
+      <p>因为场是梯度，沿插值线积分得到 \(\int_0^1\langle\nabla u(x_\alpha),\Delta\rangle\mathrm d\alpha=u(x_r)-u(x_p)\)。展开式 (2) 的平方：</p>
+      <div class="display">$$\mathcal L_{\text{field}}=\tfrac12\mathbb E\|\Delta\|^2-\Big(\mathbb E\big[u(x_r)-u(x_p)\big]-\tfrac12\mathbb E\|\nabla u(x_\alpha)\|^2\Big). \tag{3}$$</div>
+      <p>第一项与 \(\phi\) 无关，所以最小化回归损失就是最大化括号里的对抗值：真假样本的势差，减去插值"走廊"上的梯度能量。形式上和 WGAN-GP 的梯度惩罚相似，只是惩罚加在真假样本之间的插值走廊上。在无约束的势函数下，最优值等于 \(\tfrac12\|q-p_\theta\|^2_{\dot H^{-1}}\)，即按走廊测度加权的负 Sobolev 范数。</p>
+    </div>
+    <aside class="aside"><p>两种形式在固定生成器、对 \(\alpha\) 平均后等价，但小批量上的更新不完全相同。论文两种都训练了：回归形式 1.54，对抗形式 1.36。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>交替更新与模式覆盖</h2>
+      <p>固定生成器，判别器更新 \(n_{\text{critic}}\) 次学当前的位移场；然后固定判别器，生成器沿势函数上升：\(\mathcal L_{\text{gen}}=-\mathbb E\,u_\phi(x_p,c)\)。生成器端就是标准 GAN 的更新，改变的只是判别器怎么训练。</p>
+      <p>八高斯环上的受控实验：同样的初始化和预算下，NextGAN 覆盖全部 8 个模式且分配均衡（有效模式数 7.995），普通 GAN 一开始散开、后来集中到少数模式（2.770）。两者落在模式上的样本比例相近（92.8% 和 93.3%），差别在于质量怎么在模式间分配。</p>
+      <p>实现：图像用冻结的 MAE、SigLIP2、ResNet-18 特征；视频上现成的视频编码器偏重静态外观，于是直接用冻结的预训练视频骨干本身（关闭 LoRA 适配器）作为特征。每个特征源接一个四层 transformer 头输出势函数。视频训练沿用 rCM 的 backward simulation。</p>
+    </div>
+    <aside class="aside"><p>这个"学位移场、再让样本沿场移动"的结构，和分布层面分支里 Drifting 的漂移场、W-Flow 的 Sinkhorn 速度是同一类思路，只是这里的场由神经网络势函数拟合。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>ImageNet 256，一步</th><th>空间</th><th>FID</th></tr></thead>
+        <tbody>
+          <tr><td>MeanFlow-XL/2</td><td>潜空间</td><td>3.43</td></tr>
+          <tr><td>StyleGAN-XL</td><td>像素</td><td>2.30</td></tr>
+          <tr><td>Drift（Drifting）</td><td>像素</td><td>1.61</td></tr>
+          <tr><td>NextGAN，JiT-B（131M）</td><td>像素</td><td>2.87</td></tr>
+          <tr><td>NextGAN，DiT-XL/1</td><td>潜空间</td><td>1.54</td></tr>
+          <tr><td>NextGAN 对抗形式，DiT-XL/1</td><td>潜空间</td><td>1.36</td></tr>
+        </tbody>
+      </table></div>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>Wan2.1-1.3B，VBench 总分</th><th>1 步</th><th>2 步</th><th>4 步</th></tr></thead>
+        <tbody>
+          <tr><td>rCM（需在线老师）</td><td>80.68</td><td>81.88</td><td>81.79</td></tr>
+          <tr><td>DMD2（需在线老师）</td><td>78.61</td><td>82.78</td><td>82.59</td></tr>
+          <tr><td>AnyFlow（需在线老师）</td><td>78.12</td><td>82.66</td><td>83.54</td></tr>
+          <tr><td>NextGAN（同一个模型）</td><td>80.80</td><td>83.13</td><td>82.72</td></tr>
+        </tbody>
+      </table></div>
+      <p>1.3B 上一个模型同时支持 1、2、4 步，1 步和 2 步是比较方法中最高的；4 步不如 AnyFlow。14B 上 AnyFlow 在每个步数都更高。同样 4 步 1.3B 设置下，普通 GAN 81.38、WGAN 60.71，NextGAN 82.72。</p>
+      <p>注意表中的 FID 是各论文自报的，评测器可能不同；FD-loss（直接匹配特征统计）一步 FID 0.75，这也提醒我们 FID 与特征空间损失之间的"刷指标"问题（分布层面分支总结里讨论过）。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>判别器的输入梯度直接回归"真实 − 生成"的特征位移，查询点在两者的随机插值上。</span></li>
+      <li><span>该回归等价于"势差 − 梯度能量"的对抗目标，最优值是加权的负 Sobolev 距离。</span></li>
+      <li><span>无需老师，一步 ImageNet FID 1.54（对抗形式 1.36）；单个视频模型支持 1/2/4 步。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

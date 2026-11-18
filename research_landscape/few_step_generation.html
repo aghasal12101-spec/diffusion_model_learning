@@ -824,7 +824,7 @@ const BRANCHES = [
     id: "b-adv", code: "分支 4", name: "对抗训练", train: "mixed",
     core: "min<sub>G</sub> max<sub>D</sub>　E[log D(x)] + E[log(1 − D(G(z)))]，但 G 被约束为 ODE 的确定性映射",
     idea: "GAN 以新的形式回归。APT 用预训练的扩散模型做初始化、再直接对真实数据做对抗训练，实现视频实时一步生成。Adversarial Flow Models 让生成器学 flow matching 的那个确定性 OT 映射，可以从头训练。NextGAN 关注对抗训练的可扩展性。",
-    learned: "可以把它看成 ReFlow 的\"直线映射\"思想加上判别器：映射仍然是确定的，只是监督信号换成了判别器。",
+    learned: "可以把它看成 ReFlow 的\"直线映射\"思想加上判别器：映射仍然是确定的，只是监督信号换成了判别器。<br><a href=\"https://claude.ai/artifact/PTpfwyMFCDrk6fJYYKxEuh#adv-intro\" target=\"_blank\" rel=\"noopener\">打开这个分支的逐篇精读讲义（含交互实验）→</a>",
     open: ["训练稳定性和超参数敏感", "结构与文本对齐的退化", "判别器给出的梯度方向缺少理论刻画"]
   },
   {
