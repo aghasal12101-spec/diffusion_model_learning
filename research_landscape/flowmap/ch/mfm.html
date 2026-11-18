@@ -1,0 +1,66 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">跨模态与后训练 · 第 5 讲 · 2026</p>
+    <h1>Meta Flow Maps：<em>一步从后验中抽样</em></h1>
+    <p class="lede">奖励对齐（推理时引导或微调）的最优解需要价值函数的梯度，而估计它要从后验 \(p(x_1\mid x_t)\) 里反复抽样，通常得在每一步里再跑一遍完整采样。确定性的 flow map 帮不上忙：给定 \(x_t\) 它只输出一个点。Meta Flow Maps 把 flow map 推广成随机的：以 \((t,x_t)\) 为条件，把新的噪声一步映成后验样本，且可微。这让引导不需要内层 rollout，微调可以离策略、无偏。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2601.14430" target="_blank" rel="noopener">2601.14430</a></b></span><span>ImageNet <b>单粒子引导胜过 Best-of-1000</b></span></div>
+    <div class="tagrow"><span>随机 flow map</span><span>后验采样</span><span>Doob h 变换</span><span>奖励对齐</span></div>
+  </div>
+  <aside class="aside"><p>原文记号：\(t=0\) 为噪声、\(t=1\) 为数据。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>奖励对齐需要什么</h2>
+      <p>目标是倾斜分布 \(p_{\text{reward}}(x)\propto p_1(x)e^{r(x)}\)。由 Doob 的 h 变换，最优受控 SDE 只需在原漂移上加一项价值函数梯度：</p>
+      <div class="display">$$\mathrm dX^\star_t=\Big[b_t+\tfrac{\sigma_t^2}{2}\nabla\log p_t+\sigma_t^2\nabla V_t\Big]\mathrm dt+\sigma_t\,\mathrm dB_t,\qquad V_t(x)=\log\mathbb E\big[e^{r(X_1)}\mid X_t=x\big]. \tag{1}$$</div>
+      <p>对应的概率流 ODE 漂移为 \(b^\star_t=b_t+\tfrac{\sigma_t^2}{2}\nabla V_t\)。\(b_t\) 和 score 都已知，唯一缺的是 \(\nabla V_t\)。如果有一个可微的后验采样器 \(\hat x_1=\Phi(\epsilon;t,x)\)，就可以用重参数化估计：</p>
+      <div class="display">$$\nabla V_t(x)=\nabla\log\mathbb E_\epsilon\big[\exp\big(r(\Phi(\epsilon;t,x))\big)\big]. \tag{2}$$</div>
+      <p>现有办法的困境：内层 rollout 精确但太慢；一致性模型和 flow map 快，但它们满足的是边缘约束 \(X_{s,u\#}p_s=p_u\)，给定 \(x\) 只有一个确定的终点，表示不了一个分布。</p>
+    </div>
+    <aside class="aside"><p>DPS 等常见的引导方法可以看作用后验均值（一个点）近似这个期望，这是一个粗糙的近似。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>Meta Flow Map</h2>
+      <p>对每个上下文 \((t,x)\)，都存在一个把噪声 \(p_0\) 送到后验 \(p_{1|t}(\cdot\mid x)\) 的辅助 ODE。Meta Flow Map 是这一族 flow map 的摊销：</p>
+      <div class="display result">$$X_{s,u}(\bar x;\,t,x),\qquad X_{0,1}(\epsilon;\,t,x)\sim p_{1|t}(\cdot\mid x)\quad(\epsilon\sim p_0). \tag{3}$$</div>
+      <p>上下文"选出"目标后验，换不同的噪声 \(\epsilon\) 就得到同一后验的多个独立样本。注意辅助轨迹并不是生成过程本身的条件轨迹，一般 \(X_{0,t}(\epsilon;t,x)\ne x\)，它只需满足终点分布正确。</p>
+      <h3>训练</h3>
+      <p>用残差参数化 \(\hat X_{s,u}=\bar x+(u-s)\hat v_{s,u}(\bar x;t,x)\)。对固定上下文，它就是一个普通 flow map，所以任何 flow map 目标都能用，只需对 \((t,x)\) 随机采样做摊销。从数据训练时的技巧：取一个数据点 \(I_1\)，用两份独立噪声构造两条插值</p>
+      <div class="display">$$I_t=\alpha_tI_0+\beta_tI_1,\qquad \bar I_s=\alpha_s\bar I_0+\beta_sI_1. \tag{4}$$</div>
+      <p>给定 \(I_t=x\) 时 \(I_1\) 恰好服从后验，所以 \(\bar I_s\) 是一条从噪声到后验的合法路径，用它的导数做对角项（瞬时速度）的回归目标；非对角项用 Eulerian、Lagrangian、半群或 MeanFlow 任一自一致损失。也可以从预训练 flow 模型蒸馏。</p>
+    </div>
+    <aside class="aside"><p>\(t=0\) 时后验就是整个数据分布，所以 MFM 在 \(t=0\) 处就是一个普通的生成器，也能从中提取原来的漂移 \(b_t\)。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>两种用法与结果</h2>
+      <ul class="plain">
+        <li><b>推理时引导</b>：每一步用 MFM 抽 \(N\) 个后验样本，按式 (2) 估计 \(\nabla V_t\)，代入受控 SDE 或 ODE。不需要内层 rollout。</li>
+        <li><b>训练时微调</b>：用上述估计做回归目标会有自归一化带来的小偏差；作者把最优性条件乘开，得到一个无偏的回归损失。它是离策略的：\(x\) 可以从插值直接采样，不需要从当前模型模拟。</li>
+      </ul>
+      <p>ImageNet 256 上，单粒子的 MFM 引导在多个奖励（如 HPSv2）上胜过 Best-of-1000，计算量只是后者的一小部分；基础 MFM 只用类别标签训练，图中的文本对齐全部来自 HPSv2 引导。在高斯混合和 MNIST 上也验证了引导的正确性。</p>
+    </div>
+    <aside class="aside"><p>与 DMDR 等"蒸馏时加奖励"的方法相比，这里的奖励对齐有清楚的最优目标 \(p\,e^{r}\)。分布匹配蒸馏分支的奖励实验里，DMD + λ·奖励的平衡点也大致是这个形式。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>最优奖励对齐只缺价值函数梯度，而它需要可微的后验采样。</span></li>
+      <li><span>Meta Flow Map 是以 \((t,x_t)\) 为条件的随机 flow map，一步产生后验样本，可用任何 flow map 目标训练。</span></li>
+      <li><span>引导无需内层 rollout，微调可离策略且无偏；单粒子引导胜过 Best-of-1000。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

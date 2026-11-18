@@ -19,7 +19,8 @@ IDS = ["intro", "fmm", "shortcut", "meanflow", "selfdistill", "ayf", "tvm", "imf
        "dmd-intro", "dmd", "dmd2", "ddmd", "amd", "dmdr", "rdm", "advdmd", "dfd", "dymd", "dmd-summary",
        "cm-intro", "cm", "ect", "scm", "facm", "rcm", "decm", "cm-summary",
        "adv-intro", "apt", "seedvr2", "afm", "nextgan", "adv-summary",
-       "rf", "instaflow", "rfimprove", "rf-summary"]
+       "rf", "instaflow", "rfimprove", "rf-summary",
+       "ext-intro", "fmlm", "didi", "t3d", "coupling", "mfm", "vfm", "fmgrpo", "ext-summary"]
 
 
 def script_safe(js: str) -> str:

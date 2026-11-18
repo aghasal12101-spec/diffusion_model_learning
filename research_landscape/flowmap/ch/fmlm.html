@@ -1,0 +1,82 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">跨模态与后训练 · 第 1 讲 · 2026</p>
+    <h1>Flow Map Language Models：<em>在 one-hot 空间里学 flow map</em></h1>
+    <p class="lede">把每个 token 表示成 one-hot 向量，就可以在连续空间里对语言做 flow matching（FLM），再把它蒸馏成 flow map（FMLM）。关键在于：连续 flow 有唯一的 flow map，可以直接学；离散扩散没有这种样本级的结构。去噪器用 softmax 输出、交叉熵训练，尊重单纯形的几何。FMLM 一步生成的质量超过了蒸馏后的离散扩散模型 8 步的质量。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2602.16813" target="_blank" rel="noopener">2602.16813</a></b></span><span>LM1B <b>一步 Gen. PPL 119（Duo+Di4C 为 293）</b></span></div>
+    <div class="tagrow"><span>one-hot 嵌入</span><span>交叉熵去噪器</span><span>双时间去噪器</span><span>语言</span></div>
+  </div>
+  <aside class="aside"><p>原文记号：\(I_t=(1-t)x_0+tx_1\)，\(x_0\) 是高斯噪声、\(x_1\) 是数据，\(t=1\) 为数据端。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>连续表示与 flow 语言模型</h2>
+      <p>嵌入 \(f\)：把长为 \(L\) 的序列变成 \(L\times|V|\) 的 one-hot 矩阵；解码 \(g\)：逐位置取 argmax。这是无损的，不需要学嵌入，也不需要正则。然后在 \(\mathbb R^{L\times|V|}\) 上用线性插值做 flow matching。</p>
+      <p>直接回归速度 \(x_1-x_0\) 有问题：目标继承了满秩的高斯噪声，而 \(|V|\) 远大于网络内部维度，容易欠拟合。改为预测去噪器 \(D_t(x)=\mathbb E[x_1\mid I_t=x]\)，速度通过 \(b_t=(D_t-x)/(1-t)\) 换算。因为 \(x_1\) 是 one-hot，最优去噪器每个位置就是一个类别分布（后验），于是：</p>
+      <ul class="plain">
+        <li>输出层用逐 token 的 softmax，把假设空间限制在单纯形上；</li>
+        <li>用交叉熵训练，它等于不可约的条件熵加上真实后验到模型的 KL 之和。</li>
+      </ul>
+      <p>和离散扩散的关键区别：两者都学逐 token 的后验，但离散扩散用它做祖先采样，需要整个联合分布，因而受分解误差影响；连续模型用它算精确的速度，没有这个问题。</p>
+    </div>
+    <aside class="aside"><p>时间重参数化很关键：词表大时，token 的身份集中在 \(t\) 接近 1 的一个窄区间里被"决定"。作者按解码错误率 \(P_e(t)\) 重新分配时间，让每一步对确定 token 的贡献相同，这样才能扩展到约 5 万的词表。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>蒸馏成 flow map</h2>
+      <p>flow map \(X_{s,t}\) 由三条性质刻画：恒等 \(X_{s,s}=\mathrm{id}\)、切向条件（\(s\to t\) 时导数等于速度）、半群 \(X_{u,t}\circ X_{s,u}=X_{s,t}\)。作者把它写成"双时间去噪器" \(\hat\delta_{s,t}\)，使 \(X_{s,t}\) 仍然是当前状态与去噪结果的插值，输出同样在单纯形上、用交叉熵训练。主文采用半群条件做蒸馏（与渐进蒸馏、Shortcut 相近）：</p>
+      <pre class="algo">对角项（锚到老师）:  L_diag = CE( D̂(I_s),  δ̂_{s,s}(I_s) )
+非对角项（半群）:    u = (s+t)/2
+                     X̂_{s,u} = (1−u)/(1−s)·I_s + (u−s)/(1−s)·δ̂_{s,u}(I_s)
+                     δ̄ = sg( γ·δ̂_{s,u}(I_s) + (1−γ)·δ̂_{u,t}(X̂_{s,u}) )
+                     L_off = CE( δ̄,  δ̂_{s,t}(I_s) )</pre>
+      <p>附录还推导了 Eulerian、Lagrangian 两种特征的交叉熵版本，比较了三种蒸馏方式。采样时 \(x_{t_{n+1}}=\frac{1-t_{n+1}}{1-t_n}x_{t_n}+\frac{t_{n+1}-t_n}{1-t_n}\hat\delta_{t_n,t_{n+1}}(x_{t_n})\)，一步就是 \(X_{0,1}\)。</p>
+    </div>
+    <aside class="aside"><p>这就是 flow map 分支导论里的三种刻画，只是把回归换成了单纯形上的交叉熵。对照 flow map 分支的"自蒸馏框架"一讲。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>1024 步</th><th>LM1B Gen. PPL</th><th>熵（数据 4.31）</th><th>OWT Gen. PPL</th><th>熵（数据 5.44）</th></tr></thead>
+        <tbody>
+          <tr><td>MDLM</td><td>109.21</td><td>4.32</td><td>105.15</td><td>5.63</td></tr>
+          <tr><td>Duo</td><td>98.14</td><td>4.31</td><td>77.69</td><td>5.55</td></tr>
+          <tr><td>FLM</td><td>96.91</td><td>4.29</td><td>62.23</td><td>5.33</td></tr>
+        </tbody>
+      </table></div>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>Gen. PPL（熵）</th><th>1 步</th><th>2 步</th><th>4 步</th></tr></thead>
+        <tbody>
+          <tr><td>LM1B：Duo + Di4C（最强离散基线）</td><td>292.94（3.79）</td><td>247.69（3.87）</td><td>150.67（4.00）</td></tr>
+          <tr><td>LM1B：FMLM</td><td>119.34（4.16）</td><td>110.19（4.21）</td><td>98.76（4.21）</td></tr>
+          <tr><td>OWT：Duo + Di4C</td><td>370.51（3.92）</td><td>210.22（4.63）</td><td>154.67（4.85）</td></tr>
+          <tr><td>OWT：FMLM</td><td>168.30（5.17）</td><td>133.29（5.25）</td><td>111.31（5.26）</td></tr>
+        </tbody>
+      </table></div>
+      <p>生成困惑度由 GPT-2 Large 计算；平均单词熵用来排除"靠重复刷低困惑度"的情况（低于 4 通常意味着重复）。FMLM 少步时既保持低困惑度，熵也接近数据。另一个好处：有了 flow map，就可以像图像那样用"flow map 奖励引导"做推理时的奖励引导；离散扩散没有样本级 flow map，需要训练覆盖整个加噪轨迹的分类器。</p>
+      <p>代价：状态空间是 \(L\times|V|\)，每次前向的显存和时间与词表大小成正比。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>one-hot 连续嵌入 + flow matching；去噪器用 softmax 和交叉熵，尊重单纯形几何。</span></li>
+      <li><span>连续 flow 有唯一的 flow map，离散扩散没有；所以多步质量可以通过蒸馏转移到一步。</span></li>
+      <li><span>一步 FMLM 超过蒸馏后离散扩散的 8 步质量；代价是与词表成正比的计算量。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

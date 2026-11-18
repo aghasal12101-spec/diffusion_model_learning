@@ -1,0 +1,60 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">跨模态与后训练 · 第 7 讲 · 2026</p>
+    <h1>Flow-Map GRPO：<em>给确定性的 flow map 加上随机探索</em></h1>
+    <p class="lede">GRPO 一类在线 RL 需要随机的轨迹和可计算的似然比。确定性的 flow map 每一步是点质量；把 Flow-GRPO 的 SDE 技巧照搬到长跳上也不行，长跳的 SDE 转移不是"确定部分 + 高斯噪声"。作者提出"锚定的随机组合"：先确定性地走到一个锚点，再从条件分布采样回来。这样既保持了预训练的边缘概率路径，又得到显式的高斯策略。在 FLUX 系的 MeanFlow 和 sCM 上提升了 OCR、PickScore、GenEval。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2607.00535" target="_blank" rel="noopener">2607.00535</a></b></span><span>2 到 8 步 <b>OCR、PickScore、GenEval 全面提升</b></span></div>
+    <div class="tagrow"><span>GRPO</span><span>锚定随机组合</span><span>边缘保持</span><span>flow map</span></div>
+  </div>
+  <aside class="aside"><p>原文记号：\(t=0\) 为噪声、\(t=1\) 为数据，flow map \(\psi_{t\to r}\) 从 \(t\) 走到 \(r>t\)。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>为什么不能直接加噪声</h2>
+      <p>要做 RL，随机化后的 flow map 必须保持边缘：\(X_t\sim p_t\Rightarrow\tilde\psi_{t\to r}(X_t)\sim p_r\)，否则探索出的样本偏离预训练分布。对多步速度采样器，Flow-GRPO 用等价 SDE 注入局部高斯噪声。但 flow map 是长跳：精确的 SDE 转移 \(X_r=X_t+\int_t^r\beta_s(X_s)\mathrm ds+\int_t^r\sigma_s\mathrm dW_s\) 的漂移积分依赖随机路径。定理 3.1 证明，一般不存在"确定函数 + 与输入无关的高斯噪声"的表示（存在条件转移非高斯的光滑扩散）。用很多小步去解 SDE，又失去了少步的意义。</p>
+    </div>
+    <aside class="aside"><p>这和分布匹配蒸馏分支 \(R_{\text{dm}}\)、AdvDMD 用的 SDE backward simulation 不同：那些方法的学生每步都"去噪到干净再重新加噪"，天然是高斯策略。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>锚定的随机组合（ASFMC）</h2>
+      <p>先确定性地从 \(t\) 走到 \(r\)，再继续走到一个锚点时刻 \(\tau\)，然后从条件分布 \(p_{r\mid\tau}\) 采样回到 \(r\)：</p>
+      <div class="display result">$$X_r=\psi_{t\to r}(X_t),\qquad X_\tau=\psi_{r\to\tau}(X_r),\qquad \tilde X_r\sim p_{r\mid\tau}(\cdot\mid X_\tau). \tag{1}$$</div>
+      <p>定理 3.2：只要 \(p_{r\mid\tau}\) 的联合分布边缘是 \(p_r,p_\tau\)，\(\tilde X_r\sim p_r\)。确定的一段保证锚点分布正确，条件采样引入随机性又回到目标边缘。两种可计算的锚：</p>
+      <ul class="plain">
+        <li><b>局部锚</b> \(\tau=r+h\)：短区间上反向 SDE 的条件转移可以用高斯近似。展开后前后向的速度主项相消，得到"漂移修正 + 高斯噪声"的形式，误差有界（定理 3.3）。需要瞬时速度，速度参数化的 flow map 取 \(u^\theta_{r\to r}\) 即可。</li>
+        <li><b>端点锚</b> \(\tau=1\)：把 \(X_r\) 送到数据端 \(X_1\)，仿射路径下 \(p_{r\mid1}(\cdot\mid X_1)=\mathcal N(a_rX_1,b_r^2I)\)，闭式重新加噪。质量取决于长跳到端点的精度。</li>
+      </ul>
+      <p>中间锚（\(r\lt\tau\lt1\)）不能直接用独立高斯重新加噪：命题 3.4 证明对线性路径和有限二阶矩的数据，这种替换在任何 \(r\lt\tau\lt1\) 都不精确，需要真正的后验采样。实验中中间锚的 OCR 提升很小，DrawBench 五项指标全部下降，采样中有明显伪影。</p>
+    </div>
+    <aside class="aside"><p>端点锚就是一致性模型"去噪到干净再重新加噪"的多步采样；局部锚则接近 Flow-GRPO 的 SDE 一步。两者都是同一个框架的特例。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>Flow-Map GRPO 与结果</h2>
+      <p>把采样分成 \(K\) 次随机转移和最后一次确定性转移，每次转移是高斯策略 \(\pi_\theta(x_{r_j}\mid s_j)=\mathcal N(\mu^\theta_j,\nu_j^2I)\)：局部锚的均值是确定输出加漂移修正，端点锚的均值是 \(a_{r_j}X_1\)、标准差 \(b_{r_j}\)。对每个提示词采样一组轨迹，组内归一化优势并截断，按似然比做 GRPO 更新。</p>
+      <p>在基于 FLUX 的 MeanFlow 和 sCM 生成器上，2 到 8 步都提升了 OCR、PickScore 和 GenEval；用 OCR 与 PickScore 的混合奖励时两者同时提升，文字、材质细节和光照都有改进。受控消融表明：随机转移的设计（是否保持边缘）决定了训练奖励能否转化为真实的生成质量。整个过程保持原模型的参数化，不需要重新训练成别的形式。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>确定性 flow map 没有似然；长跳的 SDE 转移也不能写成"确定 + 高斯噪声"。</span></li>
+      <li><span>锚定随机组合：确定地走到锚点，再从条件分布采样回来，保持边缘并给出高斯策略。</span></li>
+      <li><span>局部锚与端点锚都可用；中间锚需要真正的后验采样，否则会出伪影。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

@@ -1,0 +1,71 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">跨模态与后训练 · 第 0 讲 · 导论</p>
+    <h1>走出 ImageNet：<em>语言、奖励与条件</em></h1>
+    <p class="lede">前面五个分支几乎都在图像（和视频）上展开。这一支看少步思想遇到三类新问题时会发生什么：离散的 token 怎么定义 flow map；一步模型没有多步采样的随机性，怎么做强化学习和奖励引导；一步模型没有采样轨迹，怎么做条件生成和逆问题。七篇论文给出的答案彼此关联，可以放在一张图里看。</p>
+    <div class="byline"><span>前置 <b>Flow map 分支、分布匹配蒸馏分支</b></span></div>
+  </div>
+  <aside class="aside"><p>这一支的论文大多是 2026 年的新工作，评测基准和成熟度都不如图像方向统一，读的时候更多关注"问题是怎么被提出的"。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>离散数据：少步为什么特别难</h2>
+      <p>掩码扩散语言模型（MDLM、LLaDA 等）每一步并行地解码多个 token，但对每个位置是独立预测的（"平均场"分解）。一步解码的 token 越多，它们之间的依赖就越被忽略，这个<b>分解误差</b>随步数减少急剧增大。两条思路：</p>
+      <ul class="plain">
+        <li><b>换到连续空间</b>：把 token 嵌入成 one-hot 向量，在连续空间里做 flow，flow map 有定义，可以直接蒸馏成一步（FMLM）；或者先学一个"序列 ↔ 高斯隐变量"的配对，再一步解码（Coupling Models）。</li>
+        <li><b>留在离散空间</b>：用分布匹配蒸馏（DiDi-Instruct）或沿老师轨迹自蒸馏（T3D），在有限步数下尽量减小分解误差。</li>
+      </ul>
+    </div>
+    <aside class="aside"><p>FMLM 一文证明，离散扩散在组合爆炸的状态空间里不存在样本级的 flow map，这是两条路线的根本区别。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>奖励与条件：一步模型缺什么</h2>
+      <p>多步扩散模型的两个"免费"能力，一步模型都没有：</p>
+      <ul class="plain">
+        <li><b>随机探索</b>：Flow-GRPO 一类 RL 方法把采样过程写成 SDE，每一步是一个高斯策略，可以算似然比。确定性的 flow map 每一步是点质量，没有似然；而且长跳的 SDE 转移不是简单的"确定部分 + 高斯噪声"。Flow-Map GRPO 用"锚定的随机组合"解决。</li>
+        <li><b>沿轨迹引导</b>：CFG、DPS 等方法在采样的每一步修正方向。一步模型没有中间状态可以修正，这就是 Variational Flow Maps 所说的"引导缺口"。它的回答是：别引导轨迹，去学合适的初始噪声。</li>
+        <li><b>后验采样</b>：奖励对齐的最优控制需要价值函数梯度，而估计它需要从 \(p(x_1\mid x_t)\) 抽样。确定性 flow map 只能给一个点。Meta Flow Maps 把 flow map 推广成随机的"后验采样器"。</li>
+      </ul>
+    </div>
+    <aside class="aside"><p>分布匹配蒸馏分支的 DMDR、\(R_{\text{dm}}\)、AdvDMD 也在做"少步 + 奖励"，它们走的是蒸馏时一起优化的路线；这一支的三篇则从 flow map 本身的结构出发。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>七篇论文的位置</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>论文</th><th>问题</th><th>思路</th><th>和前面哪个分支相连</th></tr></thead>
+        <tbody>
+          <tr><td>FMLM</td><td>语言的一步生成</td><td>one-hot 连续空间 + flow map 蒸馏</td><td>Flow map</td></tr>
+          <tr><td>DiDi-Instruct</td><td>掩码扩散 LLM 的少步蒸馏</td><td>积分 KL + 判别器估计密度比 + 策略梯度</td><td>分布匹配蒸馏、DiffRatio</td></tr>
+          <tr><td>T3D</td><td>少步解码的分解误差</td><td>沿老师轨迹自蒸馏 + DDO</td><td>一致性 / 轨迹蒸馏</td></tr>
+          <tr><td>Coupling Models</td><td>离散数据的一步生成</td><td>学一个序列—高斯配对，再一步解码</td><td>拉直轨迹（配对决定难度）</td></tr>
+          <tr><td>Meta Flow Maps</td><td>奖励对齐要后验采样</td><td>随机 flow map：一步从 \(p(x_1\mid x_t)\) 抽样</td><td>Flow map</td></tr>
+          <tr><td>Variational Flow Maps</td><td>一步模型的条件生成</td><td>学习初始噪声的后验，与 flow map 联合训练</td><td>Flow map</td></tr>
+          <tr><td>Flow-Map GRPO</td><td>确定性 flow map 的 RL</td><td>锚定随机组合，构造高斯策略</td><td>Flow map、DMD 的奖励线</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>离散数据的少步难点是 token 间的分解误差；连续化（FMLM、Coupling）与离散蒸馏（DiDi、T3D）是两条路。</span></li>
+      <li><span>一步模型缺少随机探索、沿轨迹引导和后验采样，这限制了 RL、条件生成和奖励对齐。</span></li>
+      <li><span>这一支的论文大多是在 flow map 的结构上补回这些能力。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

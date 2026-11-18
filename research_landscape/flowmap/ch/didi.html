@@ -1,0 +1,76 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">跨模态与后训练 · 第 2 讲 · ICLR 2026</p>
+    <h1>DiDi-Instruct：<em>把分布匹配蒸馏搬到掩码扩散语言模型</em></h1>
+    <p class="lede">图像里的分布匹配蒸馏要对样本求导（\(\partial x/\partial\theta\)），离散 token 不能求导。DiDi-Instruct 把积分 KL 的梯度改写成策略梯度：奖励是学生与老师的对数密度比，用一个判别器估计，再用组归一化降方差。另外加了分解得分、奖励引导的祖先采样。OpenWebText 上 16 步就超过 1024 步的老师，训练只需约一张 H100 一小时。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2509.25035" target="_blank" rel="noopener">2509.25035</a></b></span><span>OWT <b>8 步 PPL 62.2 · 128 步 18.4</b></span></div>
+    <div class="tagrow"><span>积分 KL</span><span>密度比判别器</span><span>策略梯度</span><span>掩码扩散</span></div>
+  </div>
+  <aside class="aside"><p>这里的"PPL"是 GPT-2 Large 评估的生成困惑度，越低越好，同时要看熵是否保持。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>目标：积分 KL</h2>
+      <p>在所有噪声水平上比较学生边缘 \(q_\nu\) 与老师边缘 \(q_\theta\)：</p>
+      <div class="display">$$\mathcal D_{\text{IKL}}(q_\nu\|q_\theta)=\int_0^1\omega(t)\,\mathbb E_{z_t\sim q_\nu}\Big[\log\frac{q_\nu(z_t,t)}{q_\theta(z_t,t)}\Big]\mathrm dt. \tag{1}$$</div>
+      <p>这就是 Diff-Instruct 和 DMD 的目标。困难在于：图像里的梯度要对 \(z_t\) 求导，而掩码扩散的前向过程含 argmax 等不可导操作。</p>
+      <h3>改写成策略梯度</h3>
+      <div class="display result">$$\nabla_\nu\mathcal L=\mathbb E\Big[\frac{\omega(t)}{\pi(t)}\,R(z_t,t)\,\nabla_\nu\log p_\nu(z_t=\mathbf m,t=1)\Big],\qquad R(z_t,t)=\log q_\nu(z_t,t)-\log q_\theta(z_t,t). \tag{2}$$</div>
+      <p>不对采样路径求导，只对学生的对数似然求导，用对数密度比当"奖励"加权。这和分布匹配蒸馏分支的 \(R_{\text{dm}}\) 一讲是同一个想法在离散空间的版本。</p>
+    </div>
+    <aside class="aside"><p>和 DiffRatio（分布层面分支）对照：那里也是用分类器估计密度比来代替 score 之差。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>用判别器估计密度比</h2>
+      <p>训练一个判别器 \(D_\lambda\) 区分加噪后的学生样本和老师样本。最优时 \(\frac{q_\nu}{q_\theta}=\frac{D}{1-D}\)，于是在所有被掩码的位置上取平均作为奖励：</p>
+      <div class="display">$$R(z_t,t)=\frac1M\sum_{\ell:\,z^\ell_t=\mathbf m}\log\frac{D^\ell_\lambda(z_t,t)}{1-D^\ell_\lambda(z_t,t)}. \tag{3}$$</div>
+      <p>得分函数估计的方差很大，所以借用 GRPO 的做法，在小批量内对奖励做归一化。稳定训练的措施：学生和判别器都从老师初始化；先冻结学生、预热判别器；对奖励和梯度都做截断。</p>
+      <h3>分解得分</h3>
+      <p>如果总是从全掩码直接采样到干净序列，多步时学生从不看中间状态，会走向低熵、模式寻求。作者把得分在随机时间 \(t_i\) 处拆开：</p>
+      <div class="display">$$\nabla_\nu\log p_\nu(z_t=\mathbf m,t=1)\approx\nabla_\nu\log\mathcal P_\nu(z_i\mid z_t=\mathbf m)+\nabla_\nu\log p_\nu(z_i,t_i). \tag{4}$$</div>
+      <p>这让学生见到中间掩码程度的状态。消融显示它是"不可缺的基石"：去掉后 8 步困惑度从 62 变成 33584，训练直接失败。</p>
+      <h3>奖励引导的祖先采样</h3>
+      <p>推理时用训练好的判别器：早期步骤用奖励梯度微调 logits，引导全局结构；后期步骤生成多个候选，按奖励重新抽样。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>累加消融（OWT，PPL / 熵）</th><th>8 步</th><th>16 步</th><th>128 步</th></tr></thead>
+        <tbody>
+          <tr><td>基线（无技巧）</td><td>803.9 / 5.85</td><td>311.5 / 5.76</td><td>96.6 / 5.59</td></tr>
+          <tr><td>+ 分解得分</td><td>667.8 / 5.83</td><td>289.7 / 5.76</td><td>89.4 / 5.59</td></tr>
+          <tr><td>+ 耦合时间 \(t\)</td><td>101.0 / 5.16</td><td>75.2 / 5.46</td><td>30.6 / 5.33</td></tr>
+          <tr><td>+ 权重修正与时间加权</td><td>92.1 / 5.15</td><td>44.0 / 5.17</td><td>21.4 / 5.13</td></tr>
+          <tr><td>+ 正则</td><td>88.3 / 5.11</td><td>44.0 / 5.16</td><td>18.3 / 5.00</td></tr>
+          <tr><td>+ 引导推理（完整）</td><td>62.2 / 5.17</td><td>38.2 / 5.21</td><td>18.4 / 5.15</td></tr>
+        </tbody>
+      </table></div>
+      <p>老师 1024 步的熵为 5.22。16 步时学生的困惑度已经超过 1024 步老师，熵损失约 1%。训练只需约一张 H100 一小时，比多轮方法（SDTT、DUO 等）快 20 倍以上；推理 2366 token/秒，是同等困惑度、同等大小自回归模型的 13.2 倍。还扩展到 424M 参数的老师，以及蛋白质序列生成。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>积分 KL 的梯度改写为策略梯度，奖励是学生与老师的对数密度比，绕开离散采样不可导的问题。</span></li>
+      <li><span>判别器估计密度比，组归一化降方差，分解得分让学生见到中间状态。</span></li>
+      <li><span>16 步超过 1024 步老师，训练约一张 H100 一小时。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

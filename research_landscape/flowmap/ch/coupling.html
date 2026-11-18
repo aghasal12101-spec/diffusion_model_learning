@@ -1,0 +1,59 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">跨模态与后训练 · 第 4 讲 · 2026</p>
+    <h1>Coupling Models：<em>先学配对，再一步解码</em></h1>
+    <p class="lede">一步的逐 token 解码器只能表示分解的分布，没法表达 token 之间的依赖。Coupling Models 让所有位置共享一个高斯隐变量 \(z\)：先学一个"离散序列 ↔ 高斯隐变量"的配对，再训练一个并行解码器把配对反过来。条件于 \(z\) 时分解，但对 \(z\) 积分后的边缘分布可以有全局依赖。它不蒸馏任何多步模型。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2605.07193" target="_blank" rel="noopener">2605.07193</a></b></span><span>LM1B 困惑度 <b>−33%</b> · MNIST-Binary FID <b>−46%</b></span></div>
+    <div class="tagrow"><span>隐变量配对</span><span>归一化流</span><span>并行解码</span><span>离散</span></div>
+  </div>
+  <aside class="aside"><p>论文标题里的 "coupling" 指噪声与数据之间的配对，和拉直轨迹分支"配对决定难度"的观点相同。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>一步解码器的表达力障碍</h2>
+      <p>直接的一步类别解码器对每个位置输出一个分布并独立采样，只能表示 \(p(x)=\prod_tp_t(x_t)\)。自回归靠顺序条件、扩散靠多步交换信息来表达依赖，严格的一步设置把两者都去掉了。问题是：什么样的表示能把全局信息带进一次并行发射？答案是一个共享的隐变量：</p>
+      <div class="display">$$p^{\text{gen}}_\theta(x)=\int G_\theta(x\mid z)\,p_Z(z)\,\mathrm dz,\qquad G_\theta(x\mid z)=\prod_tG_\theta(x_t\mid z). \tag{1}$$</div>
+    </div>
+    <aside class="aside"><p>附录 C 形式化了这个"自由度差距"，并说明现有模型家族分别怎样绕开它。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>两个阶段</h2>
+      <p><b>阶段 A：序列 → 高斯。</b>编码器把序列映成连续表示 \(u=E_\psi(x,\epsilon)\)，再用一个归一化流把它变成 \(z=\mathrm{NF}_\phi(u)\)，并要求 \(z\) 的边缘接近 \(\mathcal N(0,I)\)：</p>
+      <div class="display">$$\mathcal L_A=\lambda_{\text{rec}}\Big[-\sum_t\log p_D(x_t\mid u)\Big]+\lambda_{\text{KL}}\,\mathrm{KL}\big(q_\psi(u\mid x)\|\mathcal N(0,I)\big)+\lambda_{\text{flow}}\big[-\log p_Z(\mathrm{NF}_\phi(u))-\log|\det\partial\mathrm{NF}_\phi/\partial u|\big]. \tag{2}$$</div>
+      <p>重建项保证 \(u\) 不丢信息，KL 项稳定表示空间，流的似然项让隐变量的分布对齐推理时用的先验。产出配对数据 \((z,x)\)。</p>
+      <p><b>阶段 B：高斯 → 序列。</b>冻结阶段 A，用配对训练并行解码器 \(\mathcal L_B=-\mathbb E\log G_\theta(x\mid z)\)。推理时抽 \(z\sim\mathcal N(0,I)\)，一次前向，逐位置独立采样（可调温度）。</p>
+      <h3>为什么要归一化流</h3>
+      <p>VAE 式的编码器已经能给出配对，但阶段 B 在编码器诱导的隐变量分布上训练，推理时却从高斯先验采样；两者不一致时解码器在分布外工作。流的作用就是消除这个训练/推理差距。</p>
+    </div>
+    <aside class="aside"><p>与 flow map 压缩的区别：它不沿某条离散或单纯形上的轨迹学终点映射，而是先构造一个可采样的高斯配对，再学它的一步逆映射。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>扩展与结果</h2>
+      <p>可以扩展为少步：以隐变量为条件的掩码扩散，在一步结果上细化几步。还支持一步模型上的引导：CFG、分类器引导、奖励微调，以及通过最后一层的连续松弛做可微引导。</p>
+      <p>与各领域最强的一步基线相比：LM1B 文本生成在最低困惑度工作点上困惑度降低 33%，果蝇大脑增强子序列设计的 FBD 降低 18%，MNIST-Binary 的 FID 降低 46%。在 LM1B 上，它把一步生成的"熵—困惑度"前沿推向低困惑度、高熵的方向。作者的总结是：有效的一步离散生成在很大程度上取决于解码前数据与噪声是怎样配对的。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>逐 token 的一步解码只能表示分解分布；共享的高斯隐变量让边缘分布带有全局依赖。</span></li>
+      <li><span>阶段 A 用编码器 + 归一化流学"序列—高斯"配对，阶段 B 训练并行解码器反转它。</span></li>
+      <li><span>不蒸馏多步模型，三个离散领域都超过最强一步基线。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

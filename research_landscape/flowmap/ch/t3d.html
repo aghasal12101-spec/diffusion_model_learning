@@ -1,0 +1,67 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">跨模态与后训练 · 第 3 讲 · 2026</p>
+    <h1>T3D：<em>沿老师的轨迹自蒸馏</em></h1>
+    <p class="lede">扩散大语言模型少步解码时质量下降，根源是 token 分解误差：每步要同时决定的 token 越多，它们之间的依赖越被忽略。T3D 让少步学生匹配完整步数老师的整条生成轨迹，而不只是终点，从理论上减小了分解误差；再用 DDO（一种不需要额外判别器的反向 KL 式目标）让学生集中在老师的高概率模式上，提升推理任务的少步表现。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2602.12262" target="_blank" rel="noopener">2602.12262</a></b></span><span>SDAR、LLaDA <b>数学推理与代码</b></span></div>
+    <div class="tagrow"><span>分解误差</span><span>轨迹自蒸馏</span><span>DDO</span><span>扩散 LLM</span></div>
+  </div>
+  <aside class="aside"><p>评测是 MATH500、GSM8K 等推理和代码任务的准确率，而不是困惑度。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>分解误差</h2>
+      <p>用条件总相关（TC）量化：反向转移与它逐 token 分解近似之间的 KL，</p>
+      <div class="display">$$TC_J(x_s\mid x_t)=\mathbb E_{x_t}\Big[\mathrm{KL}\Big(p(x_s\mid x_t)\,\Big\|\,\prod_{i=1}^Lp(x_s^i\mid x_t)\Big)\Big]. \tag{1}$$</div>
+      <p>解码区间 \((s,t)\) 越大（步子越大），TC 越高。这是少步掩码扩散的核心瓶颈。</p>
+      <h3>为什么只蒸馏终点没用</h3>
+      <p>ReDi 等借鉴 rectified flow 的自蒸馏只用老师的终点监督。但掩码扩散的先验是确定的（全掩码），所以对任何模型 \(p(x_0\mid x_T)=q(x_0)\)，终点处的 TC 是数据分布本身的常数，无法通过训练降低。必须在中间状态上监督。</p>
+    </div>
+    <aside class="aside"><p>这与 FMLM 的论点呼应：离散扩散缺少可以压缩的确定性结构，少步需要别的办法。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>轨迹自蒸馏</h2>
+      <p>收集老师完整步数的生成轨迹，让学生在轨迹上的中间状态 \(x_t\) 处，预测老师最终给出的 \(x_0\)：</p>
+      <div class="display">$$\mathcal L_{\text{traj}}(\theta)=-\mathbb E_{x_t\sim p^{\text{Tra}}_\phi}\,\mathbb E_{x_0\sim p^{\text{Tra}}_\phi(x_0\mid x_t)}\big[\log p_\theta(x_0\mid x_t)\big]. \tag{2}$$</div>
+      <p>定理 4.1：在温和假设下，最优学生的期望 TC 不超过老师的期望 TC。直观上，学生看到的是老师真实走过的、相互一致的路径，而不是独立加噪的样本。</p>
+      <h3>用 DDO 代替前向 KL</h3>
+      <p>式 (2) 是前向 KL，会覆盖模式、预测偏平滑，对推理任务不利。DDO 是 GAN 式的目标，但判别器由似然比隐式给出：\(d_\theta(x)=\sigma\big(\log\frac{p_\theta(x)}{p_{\theta_{\text{ref}}}(x)}\big)\)，参考模型提供"假样本"。代入轨迹蒸馏：</p>
+      <div class="display">$$l(\theta)=-\log\sigma\Big(\mathbb E_{x_0\sim\text{老师}}\log\frac{p_\theta}{p_{\text{ref}}}\Big)-\log\Big(1-\sigma\Big(\mathbb E_{x_0\sim\text{ref}}\log\frac{p_\theta}{p_{\text{ref}}}\Big)\Big). \tag{3}$$</div>
+      <p>它产生类似反向 KL 的模式寻求：全掩码阶段保持较高的熵（探索），之后熵明显更低（锐化）。再加一个路径一致性正则，给越早解码的 token 越大权重 \(w_i=(B-\pi_i+1)/B\)，因为早期错误会沿后续步骤传播。</p>
+
+      <figure class="lab" data-lab="divergence" data-lambda="1">
+        <figcaption>复习一致性模型分支里的实验。<b>\(\lambda=1\)（前向 KL）</b>：拟合把三个峰都盖住，但峰之间也有质量，即"过于平滑"。拖到 <b>\(\lambda=0\)（反向 KL）</b>：拟合集中在一个峰上，更"锐利"。T3D 用 DDO 替换前向 KL，正是为了在推理任务上要后一种行为：在每个位置上果断地选老师的高概率答案。</figcaption>
+      </figure>
+    </div>
+    <aside class="aside"><p>DDO 也是 rCM 一讲提到的"在最大似然训练里加反向 KL"的方法。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>结果</h2>
+      <p>在 SDAR（块大小 4、8，每步 2 或 4 个 token）和 LLaDA（块大小 32，每步 4 或 8 个 token）上，T3D 在大多数设置下取得自蒸馏方法中最好的平均成绩，解码越激进优势越明显。完整步数解码时，它基本保持原模型的性能；在动态解码设置下也有效。TC 曲面的可视化显示：只蒸馏终点的方法留下了大跳跃处的高 TC，T3D 在所有区间上都显著降低了 TC。</p>
+      <p>路径一致性正则的对比：前期 token 加权一致优于均匀加权和后期加权。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>少步掩码扩散的瓶颈是 token 分解误差（条件总相关）；只蒸馏终点无法降低它。</span></li>
+      <li><span>沿老师轨迹的中间状态自蒸馏，可证地不增加分解误差。</span></li>
+      <li><span>DDO 提供无需判别器的模式寻求目标，配合前期 token 加权，提升少步推理。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

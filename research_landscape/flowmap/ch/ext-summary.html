@@ -1,0 +1,74 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">跨模态与后训练 · 第 8 讲 · 收束</p>
+    <h1>总结：<em>少步生成的下一站</em></h1>
+    <p class="lede">这一讲收束跨模态与后训练分支，也收束整份讲义。先对照七篇论文，再把六个分支放在一起，看它们共同面对的问题，以及在哪里会合。</p>
+    <div class="byline"><span>覆盖 <b>7 篇论文</b> · 全讲义 <b>6 个分支</b></span></div>
+  </div>
+  <aside class="aside"></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>对照表</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>论文</th><th>领域</th><th>核心手段</th><th>需要老师吗</th></tr></thead>
+        <tbody>
+          <tr><td>FMLM</td><td>语言</td><td>one-hot 连续 flow + flow map 蒸馏（交叉熵）</td><td>自己训练的 FLM</td></tr>
+          <tr><td>DiDi-Instruct</td><td>语言</td><td>积分 KL 的策略梯度 + 判别器密度比</td><td>预训练掩码扩散 LLM</td></tr>
+          <tr><td>T3D</td><td>语言（推理）</td><td>轨迹自蒸馏 + DDO</td><td>自身（完整步数）</td></tr>
+          <tr><td>Coupling Models</td><td>离散通用</td><td>序列—高斯配对 + 并行解码</td><td>不需要</td></tr>
+          <tr><td>Meta Flow Maps</td><td>奖励对齐</td><td>随机 flow map 做后验采样</td><td>可从数据或蒸馏</td></tr>
+          <tr><td>Variational Flow Maps</td><td>逆问题、条件</td><td>噪声适配器 + flow map 联合变分训练</td><td>预训练 flow 初始化</td></tr>
+          <tr><td>Flow-Map GRPO</td><td>RL 对齐</td><td>锚定随机组合 + GRPO</td><td>预训练少步模型</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>六个分支的共同主题</h2>
+      <ul class="plain">
+        <li><b>配对决定难度。</b>ReFlow 拉直配对，AFM 选 OT 映射，Coupling Models 学配对，VFM 让配对随条件变化。映射越规则，有限容量的网络越容易学（对抗分支的传输映射实验）。</li>
+        <li><b>吸引与排斥。</b>分布层面分支的漂移场、DMD 的老师与 fake、NextGAN 的位移场、IMM 的同组与跨组核，都是"被数据吸引、被自己排斥"。</li>
+        <li><b>前向与反向散度。</b>一致性模型和 flow matching 覆盖模式，DMD 和 GAN 寻找模式；rCM、T3D 用组合或替换来取舍（一致性分支的散度实验）。</li>
+        <li><b>自指目标需要锚。</b>flow map 的自蒸馏、一致性模型的 JVP 都要靠 flow matching 锚、扩散预训练或好的初始化来稳定。</li>
+        <li><b>一步模型缺随机性。</b>引导、RL、后验采样都依赖多步的随机过程；Meta Flow Maps、VFM、Flow-Map GRPO 分别把它补回来。</li>
+        <li><b>重加噪是隐形的超参数。</b>DMD 的时间表、DyMD 的转向先验、FMLM 的解码错误率重参数化，都说明"在哪个噪声水平上监督"至关重要。</li>
+      </ul>
+    </div>
+    <aside class="aside"><p>如果要选一个方向开始做研究，可以挑一个主题，在两个分支之间做受控对比。共同主题之间的空白，往往就是好问题。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>这一支还没解决的问题</h2>
+      <ul class="plain">
+        <li><b>离散空间的 flow map。</b>FMLM 绕到连续空间，代价与词表大小成正比；离散空间里是否存在可学的、可压缩的确定结构？</li>
+        <li><b>少步语言模型的规模化。</b>现有结果多在 LM1B、OWT 和几亿参数规模，在推理任务和大模型上还很初步。</li>
+        <li><b>后验采样的精度。</b>MFM 和 VFM 都在学后验，但高维下后验的多样性如何评估、误差如何传递到奖励对齐，还缺少分析。</li>
+        <li><b>一步模型的 RL 是否稳定。</b>Flow-Map GRPO 表明边缘保持是关键；奖励投机、多样性下降这些图像方向的问题，在一步模型上会不会更严重？</li>
+      </ul>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>全程小结</h2>
+    <ol>
+      <li><span>离散数据的少步难点是 token 分解误差：连续化或沿轨迹蒸馏是两条出路。</span></li>
+      <li><span>一步模型缺少随机性和中间状态：随机 flow map、噪声适配器、锚定组合把引导与 RL 补回来。</span></li>
+      <li><span>六个分支共享同一组主题：配对、吸引与排斥、散度选择、稳定的锚、随机性、重加噪。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

@@ -1,0 +1,59 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">跨模态与后训练 · 第 6 讲 · 2026</p>
+    <h1>Variational Flow Maps：<em>别引导轨迹，去学初始噪声</em></h1>
+    <p class="lede">多步模型做逆问题（修补、去模糊）时可以在每一步把轨迹往观测方向推。一步 flow map 一旦选定噪声，结果就定了，没有中间状态可以引导，这就是"引导缺口"。VFM 换个视角：给定观测 \(y\)，学一个"噪声适配器"输出合适的噪声分布，再一步映射到数据。适配器和 flow map 用变分目标联合训练，flow map 会调整自己来弥补简单高斯适配器的不足。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2603.07276" target="_blank" rel="noopener">2603.07276</a></b></span><span>ImageNet 修补 <b>FID 33.3（基线 63–76），快几百倍</b></span></div>
+    <div class="tagrow"><span>引导缺口</span><span>噪声适配器</span><span>变分推断</span><span>逆问题</span></div>
+  </div>
+  <aside class="aside"><p>flow map 分支里提到的 "guidance gap" 就出自这篇。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>在噪声空间里做后验</h2>
+      <p>设 \(x=f_\theta(z)\) 是一个 flow map，观测 \(y=A(x)+\varepsilon\)。把逆问题改写到噪声空间：后验 \(p(z\mid y)\propto p(y\mid z)p(z)\)，其中 \(p(z)=\mathcal N(0,I)\) 简单可解。像 VAE 一样引入变分后验 \(q_\phi(z\mid y)=\mathcal N(\mu_\phi(y),\mathrm{diag}\,\sigma^2_\phi(y))\)，KL 项有闭式。</p>
+      <p>"稻草人"方案是冻结预训练的 flow map、只训练适配器。两个问题：它不再施加 flow map 的结构约束；固定 \(f_\theta\) 时，高斯适配器表达力不够，近似不了真实的噪声后验。</p>
+      <h3>联合训练</h3>
+      <p>匹配 \(p(x,y,z)\) 的两种分解（数据端与噪声端），取 KL，得到的目标比 VAE 多了一个数据项：从适配器抽噪声 \(z\sim q_\phi(z\mid y)\)，要求 \(f_\theta(z)\) 接近产生 \(y\) 的真实 \(x\)。这把适配器和 flow map 绑在一起。</p>
+      <div class="thm">
+        <div class="thm-label">命题 3.1 <i>（线性高斯情形）</i></div>
+        <p>先训练 \(f_\theta\) 再训练 \(q_\phi\)，几乎必然连后验均值都对不上；联合训练则能精确恢复后验均值 \(\mathbb E_{z\sim q_\phi}[f_\theta(z)]=\mathbb E[x\mid y]\)。</p>
+      </div>
+      <p>作者还证明：MeanFlow 损失（锚定 \(r=0\)）是数据项 \(\|x-f_\theta(z)\|^2\) 的一个上界代理。所以实际目标是"观测似然 + KL + MeanFlow 损失"，MeanFlow 项在适配器给出的 \((x,z)\) 配对上计算。观测项里的 flow map 用 EMA 参数，以稳定优化。</p>
+    </div>
+    <aside class="aside"><p>这里的核心思想与 Coupling Models、ReFlow 都相通：生成质量取决于"噪声与数据怎么配对"。VFM 让配对随条件 \(y\) 变化。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>采样与结果</h2>
+      <p>采样：\(z=\mu_\phi(y)+\sigma_\phi(y)\odot\epsilon\)，然后一步 \(f_\theta(z,0,1)\)，或沿 MeanFlow 走几步。可以在多类逆问题上摊销（以问题类别为条件）。</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>ImageNet 方框修补</th><th>步数</th><th>LPIPS ↓</th><th>FID ↓</th><th>时间（秒）</th></tr></thead>
+        <tbody>
+          <tr><td>Latent DPS</td><td>250×2</td><td>0.349</td><td>62.89</td><td>7.22</td></tr>
+          <tr><td>FlowDPS</td><td>250×2</td><td>0.364</td><td>75.62</td><td>14.47</td></tr>
+          <tr><td>VFM（单样本 / 10 样本平均）</td><td>1 / 10</td><td>0.281 / 0.280</td><td>33.34</td><td>0.025 / 0.252</td></tr>
+        </tbody>
+      </table></div>
+      <p>VFM 在 FID、MMD、CRPS 等分布指标上全面领先，修补区域多样而清晰。PSNR、SSIM 上单个样本不如引导方法，因为这两个指标偏爱"平均"的平滑结果；取 10 个样本平均后差距缩小，去模糊上甚至超过。除逆问题外，VFM 还可以通过微调做一般的奖励对齐。</p>
+    </div>
+    <aside class="aside"><p>二维棋盘格实验对比了"冻结 flow map"与"联合训练"：前者的条件样本明显偏离真实后验。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>一步模型没有轨迹可引导；VFM 把条件生成改成"学噪声空间里的后验"。</span></li>
+      <li><span>噪声适配器与 flow map 联合训练，后者弥补前者的高斯限制；线性高斯情形下可证恢复后验均值。</span></li>
+      <li><span>ImageNet 逆问题上分布指标大幅领先，速度快两到三个数量级。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>
