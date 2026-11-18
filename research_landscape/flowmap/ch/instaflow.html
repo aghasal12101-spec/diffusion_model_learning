@@ -1,0 +1,86 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">拉直轨迹 · 第 1 讲 · ICLR 2024</p>
+    <h1>InstaFlow：<em>先 reflow，再蒸馏</em></h1>
+    <p class="lede">InstaFlow 把 Rectified Flow 用到 Stable Diffusion 上，做出了第一个高质量的一步文生图扩散模型。关键实验结论很简单：直接把 SD 蒸馏成一步模型失败，先做一次 reflow 再蒸馏就成功了。reflow 让噪声到图像的映射变得更规则，学生更容易学。训练只花了约 199 张 A100 天。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2309.06380" target="_blank" rel="noopener">2309.06380</a></b></span><span>MS COCO 2017 <b>一步 FID-5k 23.4，0.09 秒</b></span></div>
+    <div class="tagrow"><span>文生图</span><span>文本条件 reflow</span><span>蒸馏</span><span>一步</span></div>
+  </div>
+  <aside class="aside"><p>和同期 GAN（StyleGAN-T）的一步质量相当。后来 DMD 的文生图实验就把 InstaFlow 作为主要对照。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>蒸馏与 reflow 是正交的</h2>
+      <p>把 SD 看成一个概率流 ODE \(v_{\text{SD}}\)（25 步 DPMSolver，引导强度 6），有两种得到一步模型的办法：</p>
+      <ul class="plain">
+        <li><b>蒸馏</b>：生成大量（噪声，图像）配对，让学生用 LPIPS 直接回归。它试图忠实地复现原来的映射 \(\mathtt{ODE}[v_k]\)。</li>
+        <li><b>reflow</b>：在同样的配对上重新做 flow matching，得到新流 \(v_{k+1}\)，它的映射因凸传输代价更低而更规则、更平滑。</li>
+      </ul>
+      <p>两者可以叠加：reflow 是蒸馏前可选的一步。InstaFlow 的发现是，这一步在大模型上<b>必不可少</b>。</p>
+      <h3>文本条件下的引导</h3>
+      <p>对文本条件的 rectified flow，用类似 CFG 的速度场：</p>
+      <div class="display">$$v^\alpha(Z_t,t\mid\mathcal T)=\alpha\,v(Z_t,t\mid\mathcal T)+(1-\alpha)\,v(Z_t,t\mid\texttt{NULL}). \tag{1}$$</div>
+      <p>\(\alpha\) 在多样性与质量之间折中，\(\alpha=1\) 时退化为原速度场。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>直接蒸馏失败，reflow + 蒸馏成功</h2>
+      <p>在 SD 1.4 上做受控对比，总训练步数相同（10 万步）：直接蒸馏用 320 万对 SD 生成的配对；对照组先训 5 万步 2-RF，再用 2-RF 生成 160 万对（25 步 Euler）蒸馏 5 万步。直接蒸馏在学习率和权重衰减上做了网格搜索，仍然差很多。</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>MS COCO 2017</th><th>推理时间</th><th>FID-5k</th><th>CLIP</th></tr></thead>
+        <tbody>
+          <tr><td>SD 1.4（25 步）</td><td>0.88 s</td><td>22.8</td><td>0.315</td></tr>
+          <tr><td>2-RF（25 步）</td><td>0.88 s</td><td>22.1</td><td>0.313</td></tr>
+          <tr><td>渐进蒸馏 PD（1 步）</td><td>0.09 s</td><td>37.2</td><td>0.275</td></tr>
+          <tr><td>SD 1.4 + 蒸馏（1 步）</td><td>0.09 s</td><td>40.9</td><td>0.255</td></tr>
+          <tr><td>2-RF（1 步，不蒸馏）</td><td>0.09 s</td><td>68.3</td><td>0.252</td></tr>
+          <tr><td>2-RF + 蒸馏（1 步）</td><td>0.09 s</td><td>31.0</td><td>0.285</td></tr>
+        </tbody>
+      </table></div>
+      <p>同一个噪声和提示词下，直接蒸馏的学生生成的图像和老师差别很大；2-RF + 蒸馏的学生与 2-RF 老师非常接近，学生与老师之间的 FID 差距也小得多。作者的解释：reflow 精修了噪声与图像之间的配对，让蒸馏变成一个容易的学习问题。像素轨迹的可视化也显示 2-RF 的轨迹明显更直。</p>
+    </div>
+    <aside class="aside"><p>这一点和一致性模型分支的 ECT、对抗分支的 APT 一致：少步学习的难度很大程度取决于"要学的映射有多规则"。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>放大：InstaFlow</h2>
+      <p>初步实验只花了约 24.65 张 A100 天。加大批量、延长训练到约 199 张 A100 天，得到 InstaFlow：</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>MS COCO 2017</th><th>时间</th><th>FID-5k</th><th>CLIP</th></tr></thead>
+        <tbody>
+          <tr><td>SD 1.5（25 步）</td><td>0.88 s</td><td>20.1</td><td>0.318</td></tr>
+          <tr><td>PD-SD（1 步）</td><td>0.09 s</td><td>37.2</td><td>0.275</td></tr>
+          <tr><td>2-RF（1 步）</td><td>0.09 s</td><td>47.0</td><td>0.271</td></tr>
+          <tr><td>InstaFlow-0.9B（1 步）</td><td>0.09 s</td><td>23.4</td><td>0.304</td></tr>
+          <tr><td>InstaFlow-1.7B（1 步）</td><td>0.12 s</td><td>22.4</td><td>0.309</td></tr>
+        </tbody>
+      </table></div>
+      <p>MS COCO 2014 上 FID-30k：InstaFlow-0.9B 13.10，InstaFlow-1.7B 11.83；StyleGAN-T 13.90，SD 9.62。对比：SD 1.4 从头训练约 6250 张 A100 天，GigaGAN 约 4783 张 A100 天。</p>
+      <p>2-RF 本身在 4 步以内明显优于 SD 1.5 + DPMSolver；引导强度 \(\alpha\) 从 1 增大到 4 时，CLIP 分数（文本对齐）和 FID 同时上升，即对齐变好、画质变差。作者提出的用法之一是把一步 InstaFlow 当作快速预览，再用 SDXL-Refiner 放大精修。</p>
+      <p>局限：提示词中的复杂构图仍可能失败；作者认为更长的训练和更大的数据可以缓解。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>蒸馏忠实复现原映射，reflow 产生更规则的新映射，两者正交、可叠加。</span></li>
+      <li><span>在 SD 上直接蒸馏到一步失败，先 reflow 再蒸馏成功：映射越规则，学生越好学。</span></li>
+      <li><span>约 199 张 A100 天得到一步文生图 InstaFlow，质量与同期一步 GAN 相当。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

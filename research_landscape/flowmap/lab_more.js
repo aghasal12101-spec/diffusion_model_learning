@@ -193,7 +193,56 @@
     return { redraw: draw };
   }
 
+  /* ======================================================
+     实验：1-rectified flow 与 2-rectified flow 的少步采样
+     ====================================================== */
+  function labReflow(fig) {
+    const S = shell(fig, "实验 · Reflow 把轨迹拉直");
+    const P = Plot(canvas(S.plots, 520, 520, "噪声、轨迹与采样终点"), 520, 520, 3.6);
+    const sM = seg([["1", "1-rectified flow（原始流）"], ["2", "2-rectified flow（reflow 一次）"]], fig.dataset.model || "1");
+    const sN = seg([["1", "1 步"], ["2", "2 步"], ["4", "4 步"], ["8", "8 步"]], fig.dataset.steps || "1");
+    S.ctl.append(el("span", "lab-ctl-name", "模型"), sM.el, el("span", "lab-ctl-name", "Euler 步数"), sN.el,
+      legend([["muted", "数据"], ["rule", "噪声起点", "ring"], ["ink", "轨迹 / 配对直线", "line"], ["term-a", "Euler 采样的终点"]]));
+    const data = sampleData(M, rng(3), 500);
+    // 1-RF 的配对：噪声 ε 与它的 ODE 终点 X(ε)。2-RF 的速度用这些配对做核回归（相当于一个足够好的网络）
+    const R = rng(4), NP = 600, E = [], XX = [];
+    for (let i = 0; i < NP; i++) { const e = [R.n(), R.n()]; E.push(e); XX.push(cons(e, 1)); }
+    const H = 0.1;
+    function v2(z, t) {
+      let s = 0, vx = 0, vy = 0;
+      for (let j = 0; j < NP; j++) { const zx = (1 - t) * XX[j][0] + t * E[j][0], zy = (1 - t) * XX[j][1] + t * E[j][1], w = Math.exp(-((z[0] - zx) ** 2 + (z[1] - zy) ** 2) / (2 * H * H)); s += w; vx += w * (E[j][0] - XX[j][0]); vy += w * (E[j][1] - XX[j][1]); }
+      return s > 1e-300 ? [vx / s, vy / s] : [0, 0];
+    }
+    const v1 = (z, t) => vel(z, Math.max(t, 0.003));
+    function euler(z, N, vf) { let x = z[0], y = z[1]; const pts = [[x, y]]; for (let k = 0; k < N; k++) { const t = 1 - k / N, v = vf([x, y], t); x -= v[0] / N; y -= v[1] / N; pts.push([x, y]); } return pts; }
+    const T = rng(9), test = Array.from({ length: 120 }, () => [T.n(), T.n()]), truth = test.map(z => cons(z, 1));
+    const paths1 = test.slice(0, 40).map(z => { const p = [z]; for (let k = 1; k <= 24; k++) p.push(ode(z, 1, 1 - 0.997 * k / 24, 3)); return p; });
+    // 配对直线的"相交"统计：同一时刻两条直线距离小于 0.03 的点对比例
+    let cross = 0, tot = 0;
+    for (let i = 0; i < 160; i++) for (let j = i + 1; j < 160; j++) { tot++; for (let k = 1; k < 20; k++) { const t = k / 20, a = [(1 - t) * XX[i][0] + t * E[i][0], (1 - t) * XX[i][1] + t * E[i][1]], b = [(1 - t) * XX[j][0] + t * E[j][0], (1 - t) * XX[j][1] + t * E[j][1]]; if (Math.hypot(a[0] - b[0], a[1] - b[1]) < 0.03) { cross++; break; } } }
+    const near = p => Math.min(...M.mus.map(m => Math.hypot(p[0] - m[0], p[1] - m[1])));
+    function draw() {
+      const two = sM.v === "2", N = +sN.v, vf = two ? v2 : v1;
+      const runs = test.map(z => euler(z, N, vf)), ends = runs.map(r => r[r.length - 1]);
+      P.clear(); data.forEach(p => P.dot(p, 1.4, alpha(css("muted"), 0.35)));
+      if (two) test.slice(0, 40).forEach((z, i) => P.line(z, truth[i], alpha(css("ink"), 0.22), 1));
+      else paths1.forEach(p => P.poly(p, alpha(css("ink"), 0.22), 1));
+      runs.slice(0, 40).forEach(r => P.poly(r, alpha(css("term-a"), 0.35), 1, [3, 3]));
+      test.slice(0, 40).forEach(z => P.dot(z, 2.6, null, css("rule")));
+      ends.forEach(p => P.dot(p, 2.6, css("term-a")));
+      P.frame();
+      const err = ends.reduce((a, p, i) => a + Math.hypot(p[0] - truth[i][0], p[1] - truth[i][1]), 0) / ends.length;
+      const off = ends.filter(p => near(p) > 0.6).length;
+      S.read.innerHTML = num("终点离 1-RF 精确 ODE 终点的平均距离", fmt(err, 3), "ta") + num("落在数据团外的终点", off + " / " + ends.length, off > 30 ? "tb" : "") +
+        num("配对直线在中途几乎相交的点对比例", (100 * cross / tot).toFixed(2) + "%") +
+        `<p class="lab-note">1-RF 用解析的边缘速度。2-RF 的速度由 600 对（噪声，1-RF 终点）做核回归得到（带宽 0.1），相当于一个"足够好但有平滑"的网络。两者的目标终点相同：2-RF 学的就是 1-RF 的噪声—终点配对，只是改走直线。</p>`;
+    }
+    sM.on(draw); sN.on(draw); draw();
+    return { redraw: draw };
+  }
+
   FL._more = { ode, cons, vel, postSample };
+  FL.register("reflow", labReflow);
   FL.register("transport", labTransport);
   FL.register("cttarget", labCTTarget);
   FL.register("divergence", labDivergence);

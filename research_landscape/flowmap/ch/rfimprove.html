@@ -1,0 +1,75 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">拉直轨迹 · 第 2 讲 · NeurIPS 2024</p>
+    <h1>Improving the Training of Rectified Flows：<em>一次 reflow 就够了</em></h1>
+    <p class="lede">以往认为要做多次 reflow 才能拉直轨迹，每次都有累积误差和昂贵的配对生成。这篇论文论证：在真实数据上，理想的 2-rectified flow 几乎已经是直的，所以一步效果不好是训练技巧不够，而不是需要更多次 reflow。改进时间步分布、损失函数和初始化之后，2-RF 一步 FID 从 12.21 降到 3.07（CIFAR-10）。</p>
+    <div class="byline"><span>作者 <b>Lee, Lin, Fanti</b></span><span>arXiv <b><a href="https://arxiv.org/abs/2405.20320" target="_blank" rel="noopener">2405.20320</a></b></span><span>CIFAR-10 <b>2-RF 一步 3.07 · 两步 2.40</b></span></div>
+    <div class="tagrow"><span>U 形时间分布</span><span>LPIPS-Huber</span><span>扩散模型初始化</span><span>reflow</span></div>
+  </div>
+  <aside class="aside"><p>本文记号和本讲义一致：\(x_t=(1-t)x+tz\)，\(t=1\) 为噪声。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>为什么 2-RF 已经几乎是直的</h2>
+      <p>最优 2-RF 曲率为零，当且仅当 1-RF 生成的配对直线互不相交，即 \(\mathbb E[x\mid x_t=(1-t)x'+tz']=x'\)。设两对 \((x',z')\)、\((x'',z'')\) 在时刻 \(t\) 相交，由几何关系</p>
+      <div class="display">$$z''=z'+\frac{1-t}{t}\,(x'-x''). \tag{1}$$</div>
+      <p>在高维的真实数据上，这样构造出的 \(z''\) 不是一个"典型"的高斯噪声：它的范数通常落在高斯球壳之外，而且有明显的自相关。1-RF 几乎只在典型噪声上训练过，没法可靠地把这种 \(z''\) 映射到数据流形上的 \(x''\)。所以相交很罕见，理想的 2-RF 轨迹几乎是直的。作者实验验证：从这种 \(z''\) 出发生成的图像质量很差，说明它确实不在 1-RF 的有效输入范围内。</p>
+      <p>边界情况也不影响结论：\(x'\) 与 \(x''\) 很近时平均后仍接近 \(x'\)；\(t\) 接近 1 时 \(\tfrac{1-t}{t}\) 很小。</p>
+    </div>
+    <aside class="aside"><p>上一讲的二维实验里，配对直线几乎相交的点对比例也不到 0.1%，和这个论断一致，虽然二维里没有"高斯球壳"这样的高维现象。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>四个改进</h2>
+      <h3>U 形的时间分布</h3>
+      <p>训练损失可以分成不可约的下界（\(\mathbb E\|x-\mathbb E[x\mid x_t]\|^2/t^2\)）和可优化的部分。由于 2-RF 的下界近似为零，训练损失本身就能反映难度。2-RF 的损失在 \(t\) 的两端大、中间小，和 1-RF 正好相反：1-RF 在 \(t=1\) 只需输出数据均值，2-RF 在 \(t=1\) 要直接从噪声预测数据。所以用 U 形分布 \(p_t(u)\propto e^{au}+e^{-au}\)，\(a=4\)。</p>
+      <h3>不必用平方 L2</h3>
+      <p>平方 L2 是为了得到后验均值 \(\mathbb E[x\mid x_t]\)。既然 2-RF 下 \(\mathbb E[x\mid x_t]\approx x'\)，任何"前度量"（\(m(a,b)=0\Leftrightarrow a=b\)）都给出同一个最优解，于是可以用伪 Huber，以及 LPIPS 与伪 Huber 的组合：</p>
+      <div class="display">$$m_{\text{lp-hub}}=(1-t)\,m_{\text{hub}}(z-x,v_\theta)+\text{LPIPS}\big(x,\ x_t-t\,v_\theta(x_t,t)\big). \tag{2}$$</div>
+      <p>\(t\) 接近 1（更难）时更依赖 LPIPS。还有一个把 LPIPS 乘以 \(1/t\) 的版本，补偿 \(t\to0\) 时的梯度消失。</p>
+      <h3>用预训练扩散模型初始化 1-RF</h3>
+      <p>从头训练 1-RF 很贵。通过匹配信噪比，可以把 VP 或 VE 扩散模型的后验均值换算成 rectified flow 的后验均值（论文给出了时间与缩放的换算表），于是直接用 EDM 初始化。</p>
+      <h3>加入真实数据</h3>
+      <p>2-RF 训练本可以无数据，但有真实数据时可以加入，进一步改善。</p>
+    </div>
+    <aside class="aside"><p>伪 Huber 在小批量时比平方 L2 好，大批量时相当，对批大小不敏感，所以后续都用它。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>2-RF 配置</th><th>CIFAR-10 1 步</th><th>2 步</th><th>AFHQ64 1 步</th><th>FFHQ64 1 步</th></tr></thead>
+        <tbody>
+          <tr><td>(a) 原版</td><td>12.21</td><td>—</td><td>—</td><td>—</td></tr>
+          <tr><td>(b) + EDM 初始化 + 更大批量</td><td>7.14</td><td>3.61</td><td>12.39</td><td>8.84</td></tr>
+          <tr><td>(c) + U 形时间分布</td><td>5.17</td><td>3.37</td><td>9.03</td><td>6.81</td></tr>
+          <tr><td>(e) + LPIPS-Huber</td><td>3.42</td><td>2.95</td><td>4.13</td><td>5.21</td></tr>
+          <tr><td>(f) + LPIPS-Huber-\(\tfrac1t\)</td><td>3.38</td><td>2.76</td><td>4.11</td><td>5.65</td></tr>
+          <tr><td>(g) + 真实数据</td><td>3.07</td><td>2.40</td><td>—</td><td>—</td></tr>
+        </tbody>
+      </table></div>
+      <p>每一项都带来可观的提升，总体把一步 FID 降低了约四分之三。作者还指出，从计算量看，reflow 可以比其它蒸馏方法更高效，并且 2-RF 的近直轨迹有利于图像反演（inversion）。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>高维中配对直线的相交需要非典型噪声，因此罕见；理想 2-RF 几乎是直的，多次 reflow 不必要。</span></li>
+      <li><span>U 形时间分布、LPIPS-Huber 损失、扩散模型初始化、加入真实数据，把一步 FID 从 12.21 降到 3.07。</span></li>
+      <li><span>结论：问题在训练技巧，不在 reflow 的次数。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

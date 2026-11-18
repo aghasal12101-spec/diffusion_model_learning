@@ -1,0 +1,76 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">拉直轨迹 · 第 0 讲 · 导论与 ICLR 2023</p>
+    <h1>Rectified Flow：<em>让轨迹变直，一步就够</em></h1>
+    <p class="lede">你已经学过 ReFlow。这一讲作为本分支的导论兼复习：Rectified Flow 用独立配对训练一个流，再用"噪声—终点"配对重新训练一次（reflow），新的流轨迹更直，一步 Euler 就能走得准。这一支的思路是改<b>配对</b>而不是改<b>目标</b>：flow map 学会跳过弯曲的轨迹，ReFlow 则直接把轨迹拉直。</p>
+    <div class="byline"><span>作者 <b>Liu, Gong, Liu</b></span><span>arXiv <b><a href="https://arxiv.org/abs/2209.03003" target="_blank" rel="noopener">2209.03003</a></b></span><span>CIFAR-10 <b>2-RF + 蒸馏 一步 4.85</b></span></div>
+    <div class="tagrow"><span>重新配对</span><span>直线度</span><span>凸传输代价</span><span>蒸馏</span></div>
+  </div>
+  <aside class="aside"><p>原文记号：\(X_0\) 为噪声、\(X_1\) 为数据，\(t=0\) 是噪声端。本讲统一为 \(z_t=(1-t)x+t\epsilon\)，\(t=1\) 为噪声。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>流为什么是弯的</h2>
+      <p>训练 flow matching 时，噪声和数据是独立配对的。条件路径都是直线，但不同配对的直线会在中间时刻交叉。网络在交叉点只能学到条件速度的平均：</p>
+      <div class="display">$$v(z,t)=\mathbb E\big[\epsilon-x\mid z_t=z\big]. \tag{1}$$</div>
+      <p>于是边缘流的轨迹是弯的。弯曲的轨迹用少步 Euler 积分误差很大：一步时所有样本都被送到数据均值附近。</p>
+      <h3>Reflow：用流自己的配对再训一次</h3>
+      <p>用训练好的流（1-rectified flow）从噪声 \(\epsilon\) 积分出终点 \(X(\epsilon)\)，得到一个确定性的配对 \((\epsilon,X(\epsilon))\)，在它上面再做一次 flow matching，得到 2-rectified flow。两个关键性质：</p>
+      <ul class="plain">
+        <li><b>保持边缘分布</b>：新流的终点分布与原来相同；</li>
+        <li><b>降低所有凸传输代价</b>（定理 3.5）：对任意凸函数 \(c\)，\(\mathbb E[c(Z_1-Z_0)]\le\mathbb E[c(X_1-X_0)]\)。rectify 在所有凸代价上同时做 Pareto 下降，并不针对某一个代价。</li>
+      </ul>
+      <p>直线度定义为 \(S(Z)=\int_0^1\mathbb E\|(Z_1-Z_0)-\dot Z_t\|^2\mathrm dt\)，\(S=0\) 表示完全是直线。反复 reflow 可以证明 \(\min_{k\le K}S(Z^k)\le\mathbb E\|X_1-X_0\|^2/K\)。如果配对的直线互不相交，新流就是完全直的，一步 Euler 精确。</p>
+    </div>
+    <aside class="aside"><p>reflow 得到的配对是"直的"，但不一定是最优传输配对：直线度只要求轨迹不交叉，OT 还要求总代价最小。原文 3.4 节专门讨论了两者的区别。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>看一看拉直的效果</h2>
+      <figure class="lab" data-lab="reflow" data-model="1" data-steps="1">
+        <figcaption>细线是轨迹：1-RF 是弯曲的 ODE 路径，2-RF 是噪声到终点的直线。虚线是 Euler 采样的实际路径，实心点是终点。<b>1-RF 走 1 步</b>：所有终点都落在原点附近，因为 \(t=1\) 处的速度只是"指向数据均值"。增加到 8 步才接近真实终点。切到 <b>2-RF</b>：1 步就基本落到正确的数据团上；剩下的误差主要来自回归在模式分界处的平滑；增加步数还能再降一些，但远不像 1-RF 那样依赖步数。</figcaption>
+      </figure>
+      <p>实验里还统计了 1-RF 配对直线在中途几乎相交的点对比例，不到 0.1%。这正是下一讲之后 Improving RF 一文的论点：配对直线很少相交，所以理想的 2-RF 几乎是直的。</p>
+    </div>
+    <aside class="aside">
+      <p>理想情况下，2-RF 在 \(t=1\) 处的速度就是 \(\epsilon-X(\epsilon)\)，所以一步 Euler 精确地给出 1-RF 的终点。实验里 2-RF 用核回归近似，带宽代表网络的平滑程度。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>CIFAR-10，一步 Euler</th><th>FID</th><th>加蒸馏后 FID</th><th>Recall</th></tr></thead>
+        <tbody>
+          <tr><td>1-Rectified Flow</td><td>378</td><td>6.18</td><td>0.0（0.45）</td></tr>
+          <tr><td>2-Rectified Flow</td><td>12.21</td><td>4.85</td><td>0.34（0.50）</td></tr>
+          <tr><td>3-Rectified Flow</td><td>8.15</td><td>5.21</td><td>0.41（0.51）</td></tr>
+          <tr><td>VP ODE（对照）</td><td>451</td><td>16.23</td><td>0.0（0.29）</td></tr>
+        </tbody>
+      </table></div>
+      <p>用自适应 ODE 求解器时，1/2/3-RF 的 FID 分别是 2.58、3.36、3.96，步数 127、110、104：每做一次 reflow，多步质量略降，但步数减少。作者因此不建议做太多次 reflow，因为每次都会累积速度估计误差。</p>
+      <p><b>蒸馏</b>：reflow 之后可以再把 \((Z_0,Z_1)\) 的关系蒸馏进一个一步网络。取 \(\hat T(z)=z+v(z,0)\) 时，蒸馏损失就是 flow matching 损失在端点处的那一项。蒸馏与 reflow 是正交的：蒸馏忠实地拟合已有的映射，reflow 则产生一个更规则的新映射。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>独立配对导致条件直线交叉，边缘流因此弯曲，少步积分误差大。</span></li>
+      <li><span>Reflow 用流自己的噪声—终点配对重训，保持边缘分布、降低所有凸传输代价、让轨迹变直。</span></li>
+      <li><span>一次 reflow 后一步 Euler 已经可用，再加蒸馏效果更好；reflow 次数过多会累积误差。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>
