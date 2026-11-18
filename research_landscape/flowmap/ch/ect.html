@@ -1,0 +1,77 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">一致性模型 · 第 2 讲 · ICLR 2025</p>
+    <h1>ECT：<em>扩散模型是间隔最大的一致性模型</em></h1>
+    <p class="lede">ECT 的关键观察很简单：一致性损失在 \(\Delta t=t\)（即 \(r=0\)）时，就是扩散模型的去噪损失。所以扩散预训练可以看作"最松"的一致性训练。从预训练扩散模型出发，把 \(\Delta t\) 逐渐收紧到 0，就能以 iCT 约四分之一的总算力得到更好的一致性模型。</p>
+    <div class="byline"><span>作者 <b>Geng, Pokle, Luo, Lin, Kolter</b></span><span>arXiv <b><a href="https://arxiv.org/abs/2406.14548" target="_blank" rel="noopener">2406.14548</a></b></span><span>ImageNet 64 <b>2 步 1.67</b></span></div>
+    <div class="tagrow"><span>微分一致性条件</span><span>Δt 课程</span><span>自适应权重</span><span>CT</span></div>
+  </div>
+  <aside class="aside"><p>原题 "Consistency Models Made Easy"。CIFAR-10 上一张 A100 一小时就能训出两步 FID 2.73 的模型。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>一致性的诅咒</h2>
+      <p>把微分形式 \(\mathrm df/\mathrm dt=0\) 用有限差分近似，用同一个噪声 \(\epsilon\) 构造 \(x_t=x_0+t\epsilon\)、\(x_r=x_0+r\epsilon\)，损失为</p>
+      <div class="display">$$\mathbb E\Big[w(t,r)\,d\big(f_\theta(x_t),f_{\mathrm{sg}(\theta)}(x_r)\big)\Big],\qquad w(t,r)=\frac{1}{t-r}. \tag{1}$$</div>
+      <p>为什么 \(\Delta t\to0\) 时难训？把 \([0,T]\) 分成 \(N\) 段，一步预测的误差被各段的不一致累加：</p>
+      <div class="display">$$\|f_\theta(x_T)-x_0\|\le\sum_{i=1}^N\|f_\theta(x_{t_i})-f_\theta(x_{r_i})\|\le N\,e_{\max}. \tag{2}$$</div>
+      <p>\(\Delta t\) 越小，每段误差 \(e_{\max}\) 越小，但段数 \(N\) 越大。如果 \(e_{\max}\) 下降得比 \(N\) 增长慢，总误差反而变大。作者称之为"一致性的诅咒"，固定 \(N\) 的实验也显示 \(\Delta t\) 越小训练越慢越不稳。</p>
+    </div>
+    <aside class="aside"><p>这和 flow map 分支里自蒸馏方法的"自举误差累积"是同一个现象：目标来自模型自己，误差会沿时间传播。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>从扩散模型收紧到一致性模型</h2>
+      <p>取最大的间隔 \(r=0\)：</p>
+      <div class="display result">$$\|f_\theta(x_t)-f_{\mathrm{sg}(\theta)}(x_0)\|=\|f_\theta(x_t)-x_0\|, \tag{3}$$</div>
+      <p>这正是扩散模型（\(x_0\) 预测）的损失。于是 ECT 的流程是：<b>扩散预训练 + 一致性微调</b>，微调时 \(\Delta t\) 从 \(t\) 平滑地缩到 \(\mathrm dt\)。好处有两个：扩散预训练保证了一开始的目标 \(f_{\mathrm{sg}(\theta)}(x_r)\) 就是好的，避免平凡解；微调阶段很便宜，可以拿来快速探索 CM 的设计空间。</p>
+      <h3>连续时间的映射函数</h3>
+      <p>与 iCT 的离散调度不同，ECT 连续采样 \(t\sim\text{LogNormal}\)，再按映射函数决定 \(r\)：</p>
+      <div class="display">$$\frac rt=1-\frac{1}{q^{\lfloor\text{iters}/d\rfloor}}\,n(t),\qquad n(t)=1+\frac{k}{1+e^{bt}}, \tag{4}$$</div>
+      <p>开始时 \(r/t=0\)（扩散训练），之后每 \(d\) 步 \(q^a\) 增大一次，\(\Delta t\) 指数缩小。\(r\) 截断到非负。</p>
+      <h3>度量与权重</h3>
+      <p>作者注意到 iCT 的伪 Huber 度量其实是"平方 L2 × 一个自适应的逐样本缩放"，于是把两者拆开：保留平方 L2，权重写成时间权重乘自适应权重，</p>
+      <div class="display">$$w(t)=\bar w(t)\cdot\frac{1}{(\|\Delta\|_2^2+c^2)^{1/2}},\qquad \Delta=f(x_t)-f(x_r). \tag{5}$$</div>
+      <p>\(\Delta\to0\) 时（通常在 \(t\) 小处）自适应权重放大梯度，避免学习细节时梯度消失。</p>
+    </div>
+    <aside class="aside"><p>dropout 掩码在 \(f_\theta(x_t)\) 与 \(f_\theta(x_r)\) 之间要共享（同一个随机种子），确保两次前向只有噪声水平不同。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>结果与规模律</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>数据集与设置</th><th>1 步 FID</th><th>2 步 FID</th></tr></thead>
+        <tbody>
+          <tr><td>CIFAR-10，ECM（400k 次迭代）</td><td>3.60</td><td>2.11</td></tr>
+          <tr><td>CIFAR-10，iCT-deep（对照）</td><td>2.51</td><td>2.24</td></tr>
+          <tr><td>CIFAR-10，CD（LPIPS）</td><td>3.55</td><td>2.93</td></tr>
+          <tr><td>ImageNet 64，ECM-XL（批 1024 × 100k）</td><td>2.49</td><td>1.67</td></tr>
+          <tr><td>ImageNet 64，iCT-deep（对照）</td><td>3.25</td><td>2.77</td></tr>
+        </tbody>
+      </table></div>
+      <p>微调阶段只用 1280 万张图（批 128 × 10 万步），是预训练预算的 0.6% 到 1.9%；总算力约为 iCT 的三分之一到四分之一。训练算力、模型大小（280M 到 1.1B）都呈现幂律式的提升，而且算力越大，一步和两步之间的差距越小。</p>
+      <p>局限：仍是离散的有限差分，\(\Delta t\) 不能真正到 0；一步质量在 CIFAR-10 上还不如从头训练的 iCT-deep。</p>
+    </div>
+    <aside class="aside"><p>ECT 之后，sCM 把 \(\Delta t\to0\) 的极限真正做稳；而 MeanFlow 等方法则走了另一条路：干脆把 \(r\) 作为网络输入，同时学所有间隔。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>一致性损失在 \(r=0\) 时就是扩散损失：扩散预训练是最松的一致性训练。</span></li>
+      <li><span>从扩散模型出发，按映射函数把 \(\Delta t\) 平滑收紧到 0，绕开"一致性的诅咒"。</span></li>
+      <li><span>伪 Huber = 平方 L2 × 自适应权重；拆开后更灵活。算力约为 iCT 的四分之一。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

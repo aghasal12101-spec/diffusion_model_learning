@@ -803,7 +803,7 @@ const BRANCHES = [
     id: "b-cm", code: "分支 1", name: "一致性模型", train: "mixed",
     core: "f<sub>θ</sub>(x<sub>t</sub>, t) ≈ x<sub>0</sub>，要求同一条 PF-ODE 轨迹上所有点映射到同一终点",
     idea: "最早的一步生成主线。离散时间 CM 训练不稳定，需要精心设计步长课程；sCM 把它连续时间化，用 JVP 计算切线，扩展到 1.5B；rCM 进一步加上 score 蒸馏正则，推到 14B 视频模型。",
-    learned: "你学过 CM。下一步重点看 <b>sCM 的连续时间推导</b>，它和 MeanFlow 的恒等式是同一类东西。",
+    learned: "你学过 CM。下一步重点看 <b>sCM 的连续时间推导</b>，它和 MeanFlow 的恒等式是同一类东西。<br><a href=\"https://claude.ai/artifact/PTpfwyMFCDrk6fJYYKxEuh#cm-intro\" target=\"_blank\" rel=\"noopener\">打开这个分支的逐篇精读讲义（含交互实验）→</a>",
     open: ["前向目标偏向覆盖模式，细节质量不如 DMD", "JVP 在大模型、FlashAttention 下的工程代价", "CT（从头）和 CD（蒸馏）之间仍有差距"]
   },
   {

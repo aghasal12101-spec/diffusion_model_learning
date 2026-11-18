@@ -1,0 +1,80 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">一致性模型 · 第 0 讲 · 导论</p>
+    <h1>一致性模型：<em>沿轨迹的自洽</em></h1>
+    <p class="lede">一致性模型（CM）是最早把扩散模型压到一步的主线，也是 flow map 分支的前身。这一讲把 CM 放回统一的框架：它学的是 flow map 中"终点固定为 0"的那一族；训练信号来自相邻时间点的自洽；麻烦也都来自这里：离散间隔带来偏差，连续极限带来不稳定。后面五篇论文都在处理这对矛盾。</p>
+    <div class="byline"><span>前置 <b>你已学过 CM；Flow map 分支导论</b></span><span>实验 <b>1 个</b></span></div>
+  </div>
+  <aside class="aside"><p>本分支记号：\(z_t=(1-t)x+t\epsilon\)，\(t=1\) 为噪声，与 flow map 分支一致。CM 原文用 EDM 的 \(x_t=x+t\epsilon\)，sCM 用 TrigFlow，FACM、DE-CM 用 \(t=1\) 为数据，读原文时注意。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>一致性函数是 flow map 的一个切片</h2>
+      <p>概率流 ODE 把每个 \(z_t\) 送到唯一的终点。一致性函数就是这个终点映射：</p>
+      <div class="display">$$f(z_t,t)=X_{t\to0}(z_t),\qquad f(z,0)=z. \tag{1}$$</div>
+      <p>用 flow map 分支的记号，它是 \(X_{t\to r}\) 在 \(r=0\) 处的切片。因为终点固定，一致性函数沿同一条轨迹取常数：</p>
+      <div class="display result">$$\frac{\mathrm d}{\mathrm dt}f(z_t,t)=\nabla_zf\cdot\frac{\mathrm dz_t}{\mathrm dt}+\partial_tf=0. \tag{2}\label{eq:cons}$$</div>
+      <p>式 \eqref{eq:cons} 加上边界条件 \(f(z,0)=z\) 就唯一确定了 \(f\)。只有式 \eqref{eq:cons} 不够：常数函数也满足它。所以 CM 都通过参数化强制边界条件，例如 \(f_\theta=c_{\text{skip}}(t)z+c_{\text{out}}(t)F_\theta\)，\(c_{\text{skip}}(0)=1\)、\(c_{\text{out}}(0)=0\)。</p>
+    </div>
+    <aside class="aside"><p>和 MeanFlow 对照：把式 (2) 换成平均速度 \(u=(z_t-f)/t\) 表示，就得到 MeanFlow 恒等式在 \(r=0\) 时的形式。FACM 第 4 讲专门推导了这一点。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>两种训练信号，两种近似</h2>
+      <p>离散化式 \eqref{eq:cons}：要求相邻两个时间点的输出相同，目标端用 stop-gradient（或 EMA）：</p>
+      <div class="display">$$\mathcal L=\mathbb E\Big[w(t)\,d\big(f_\theta(z_{t+\Delta t},t+\Delta t),\ f_{\theta^-}(\hat z_t,t)\big)\Big]. \tag{3}$$</div>
+      <p>\(\hat z_t\) 怎么得到，分出两条路：</p>
+      <ul class="plain">
+        <li><b>一致性蒸馏（CD）</b>：用预训练老师的 ODE 求解器从 \(z_{t+\Delta t}\) 走一步。目标是确定的，误差来自求解器的离散化。</li>
+        <li><b>一致性训练（CT）</b>：不用老师。用同一个 \(\epsilon\) 少加一点噪声：\(\hat z_t=(1-t)x+t\epsilon\)。这等于把老师的速度换成条件速度 \(\epsilon-x\) 的单样本估计，是无偏的，但方差很大。</li>
+      </ul>
+      <p>CM 原文证明：\(\Delta t\to0\) 时 CT 损失和 CD 损失只差 \(o(\Delta t)\)。但 \(\Delta t\) 小了方差就大，\(\Delta t\) 大了偏差就大，这就是后来所有调度、课程设计的根源。</p>
+
+      <figure class="lab" data-lab="cttarget" data-t="0.6" data-dt="0.2">
+        <figcaption>黑色圆圈是加噪点 \(z\)，实心黑点是它沿老师 ODE 的真实终点。<span class="hl-a">CD 目标</span>只有一个，偏差来自一步 Euler；<span class="hl-b">CT 目标</span>每次抽样都不同，散成一片。把 \(\Delta t\) 从 0.2 拖到 0.01：CD 的偏差和 CT 的散布都在缩小。多点几次"换一个起点"，偶尔会遇到起点落在两个模式的分界附近：这时 \(\Delta t\) 再小，CT 目标也会分成两团，偏差和散布都降不下来。sCM 一文正是把 CT 的困难归于这里：一致性映射要把高斯变成彼此分离的多个模式，在分界处是病态的。</figcaption>
+      </figure>
+    </div>
+    <aside class="aside">
+      <p>实验里的"网络"是精确的一致性函数（真实 ODE 积分），所以这里只看<b>目标本身</b>的偏差和方差，不涉及网络误差。</p>
+      <p>CT 散布在 \(\Delta t\) 小时变小，是因为它乘了一个 \(\Delta t\)；训练时损失还要除以 \(\Delta t\)（权重 \(1/\Delta t\)），归一化后的梯度方差并不会消失。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>这一支的脉络</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>论文</th><th>处理的问题</th><th>做法</th></tr></thead>
+        <tbody>
+          <tr><td>CM（2023）</td><td>一步生成</td><td>CD / CT，逐步增大离散步数 \(N\)</td></tr>
+          <tr><td>ECT（2024）</td><td>CT 从头训练太贵、太不稳</td><td>从扩散模型出发，把 \(\Delta t\) 从 \(t\) 逐渐收紧到 0</td></tr>
+          <tr><td>sCM（2024）</td><td>连续时间（\(\Delta t\to0\)）训练不稳定</td><td>TrigFlow、时间嵌入、切向量归一化、自适应权重</td></tr>
+          <tr><td>FACM（2025）</td><td>不稳定的根源</td><td>同时训练 flow matching 作为"锚"</td></tr>
+          <tr><td>rCM（2025）</td><td>大模型上细节差</td><td>加 DMD 反向散度作为长跳正则</td></tr>
+          <tr><td>DE-CM（2026）</td><td>稳定性 + 多步采样的累积误差</td><td>只训练三类关键子轨迹</td></tr>
+        </tbody>
+      </table></div>
+      <p>一条清楚的主线：<b>CM 的自洽目标需要"别的东西"来稳住</b>。ECT 用扩散预训练稳住起点，sCM 靠精心设计的参数化和归一化，FACM 和 DE-CM 显式加回 flow matching 损失，rCM 再加一个分布层面的目标。</p>
+    </div>
+    <aside class="aside"><p>flow map 分支里 MeanFlow 一线遇到的"JVP 方差"问题，与这里的连续时间 CM 是同一个问题：两者的目标里都有网络自己的时间导数。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>一致性函数 = flow map 在终点 0 处的切片；训练信号是沿轨迹的导数为零，再加边界条件。</span></li>
+      <li><span>CD 用老师走一步（有偏），CT 用同一个噪声少加噪（无偏、方差大）；\(\Delta t\) 是偏差与方差的旋钮。</span></li>
+      <li><span>后续工作的共同主题：给自洽目标找一个稳定的锚。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

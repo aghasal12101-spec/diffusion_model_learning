@@ -1,0 +1,88 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">一致性模型 · 第 4 讲 · 2025</p>
+    <h1>FACM：<em>用 flow matching 把一致性模型锚住</em></h1>
+    <p class="lede">FACM 认为连续时间 CM 不稳定，不是捷径目标本身有问题，而是只训练它时，网络失去了对瞬时速度场的监督，开始漂移；漂移后自己的时间导数压过了真实速度，形成恶性循环。解决办法是把 flow matching 损失加回来当"锚"，用一个扩展时间区间让同一个网络分别承担两个任务。ImageNet 256 一步 FID 1.70，扩展到 14B 文生图。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2507.03738" target="_blank" rel="noopener">2507.03738</a></b></span><span>ImageNet 256 <b>1 步 1.70 · 2 步 1.32</b></span></div>
+    <div class="tagrow"><span>flow anchoring</span><span>平均速度</span><span>扩展时间区间</span><span>不动点松弛</span></div>
+  </div>
+  <aside class="aside"><p>原文记号：\(t=0\) 为噪声、\(t=1\) 为数据，\(x_t=(1-t)x_0+tx_1\)，\(x_1\) 是数据。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>CM 学的就是平均速度</h2>
+      <p>用 OT-FM 参数化 \(f_\theta(x_t,t)=x_t+(1-t)F_\theta(x_t,t)\)。要让 \(f_\theta=x_1\)，网络就必须输出</p>
+      <div class="display">$$F_\theta(x_t,t)=\frac{x_1-x_t}{1-t}=:\bar v(x_t,t), \tag{1}$$</div>
+      <p>即从 \(x_t\) 走到终点所需的平均速度。对 \((1-t)\bar v=x_1-x_t\) 求导：</p>
+      <div class="display result">$$\bar v(x_t,t)=v(x_t,t)+(1-t)\frac{\mathrm d\bar v(x_t,t)}{\mathrm dt}. \tag{2}\label{eq:avg}$$</div>
+      <p>这和连续时间 CM 的目标、以及 MeanFlow 恒等式（终点固定）形式完全相同。所以 CM、MeanFlow 本质上在学同一个东西。</p>
+    </div>
+    <aside class="aside"><p>flow map 分支的 MeanFlow 一讲推导过同样的恒等式，这里是 \(r\) 固定为终点的特例。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>不稳定的根源：丢了锚</h2>
+      <p>实际训练用目标 \(T=v+(1-t)\,\mathrm dF_{\theta^-}/\mathrm dt\)。它的问题是自指：</p>
+      <ul class="plain">
+        <li><b>缺少瞬时速度的监督</b>：目标依赖 \(v\)，但损失只约束最终的 \(F_\theta\)。网络被要求学一个函数的积分，却没有人直接教它这个函数本身。</li>
+        <li><b>自指的导数</b>：\(\mathrm dF_{\theta^-}/\mathrm dt=\nabla_xF_{\theta^-}\,v+\partial_tF_{\theta^-}\)。没有锚时 \(F_\theta\) 开始漂移，导数项逐渐压过真实速度 \(v\)，监督信号被稀释，满足恒等式也不再意味着满足边界条件。目标越来越乱，误差被放大，最终崩溃。</li>
+      </ul>
+      <p>梯度范数的曲线印证了这一点：去掉 FM 目标后梯度瞬间尖峰，输出随即退化为纯噪声。</p>
+    </div>
+    <aside class="aside"><p>DE-CM（第 6 讲）从另一个角度得出同样结论：把 CM 损失拆成"有监督项"和"自监督项"，后者梯度更不稳定。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>锚与加速器</h2>
+      <div class="display result">$$\mathcal L_{\text{FACM}}=\underbrace{\mathcal L_{\text{FM}}}_{\text{锚}}+\underbrace{\mathcal L_{\text{CM}}}_{\text{加速器}}. \tag{3}$$</div>
+      <p><b>FM 损失</b>：让网络在条件 \(c_{\text{FM}}\) 下回归瞬时速度 \(v\)（蒸馏时来自老师，可带 CFG；从头训练时用 \(x_1-x_0\)），加一个余弦相似度项。</p>
+      <p><b>CM 损失</b>：把式 \eqref{eq:avg} 看成不动点问题 \(F=\mathcal T(F)\)，\(\mathcal T(F)=v+(1-t)\,\mathrm dF/\mathrm dt\)。先算残差并截断到 \([-1,1]\)：</p>
+      <div class="display">$$g=F_{\theta^-}-\mathcal T(F_{\theta^-}),\qquad v_{\text{tar}}=F_{\theta^-}-\alpha(t)\,g=(1-\alpha(t))F_{\theta^-}+\alpha(t)\,\mathcal T(F_{\theta^-}), \tag{4}$$</div>
+      <p>目标是当前输出与理想目标之间的插值，相当于不动点迭代的松弛步。损失用归一化的 L2 和权重 \(\beta(t)\)。</p>
+      <h3>扩展时间区间：一个网络两个任务</h3>
+      <p>怎么让网络区分"现在预测瞬时速度"还是"预测平均速度"？FACM 把时间域扩成两倍：CM 任务在 \(t\in[0,1]\)，条件 \(c_{\text{CM}}=t\)；FM 任务在同一个 \(x_t\) 上，但条件设成 \(c_{\text{FM}}=2-t\in[1,2]\)。在 \(t\to1\) 处两个任务的目标都退化为 \(v\)，所以在边界上是连续的。不需要改网络结构。另一种做法是加第二个时间 \(r\)：\(r=1\) 做 CM、\(r=t\) 做 FM，效果略差。</p>
+    </div>
+    <aside class="aside"><p>和 MeanFlow 的区别：MeanFlow 把 \(r=t\) 的 FM 当作 \(u(z,t,t)=v\) 混在同一个目标里，FACM 认为这种"过度耦合"稀释了路径建模任务；FACM 让两个任务的条件明显分开。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>同一 LightningDiT 老师，ImageNet 256</th><th>FM 轮数</th><th>CM 轮数</th><th>1 步 FID</th></tr></thead>
+        <tbody>
+          <tr><td>sCM（无像素归一化）</td><td>800</td><td>—</td><td>不稳定</td></tr>
+          <tr><td>sCM（加像素归一化，复现）</td><td>600</td><td>30</td><td>3.04</td></tr>
+          <tr><td>MeanFlow（复现）</td><td>800</td><td>200</td><td>2.75</td></tr>
+          <tr><td>FACM（辅助时间条件）</td><td>800</td><td>200</td><td>1.97</td></tr>
+          <tr><td>FACM（扩展时间区间）</td><td>800</td><td>200</td><td>1.81</td></tr>
+        </tbody>
+      </table></div>
+      <p>最终结果 ImageNet 256 一步 1.70、两步 1.32；CIFAR-10 一步 2.69。在 SiT、REPA、DiT、LightningDiT 四种骨干上都是两步 FID 最低。FM 权重的敏感性：未经预热时 \(\lambda_{\text{FM}}\) 至少要 0.1，否则崩溃；预热后小到 \(10^{-8}\) 也稳定，说明关键是"有锚"而不是锚的大小。</p>
+      <p>14B 文生图上，作者发现用有限差分近似 JVP 的方法在大模型上与真实 JVP 的方向偏差很大，于是实现了可扩展的 JVP 计算。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>CM 学的是终点固定的平均速度，满足和 MeanFlow 相同的恒等式。</span></li>
+      <li><span>只训练这个自指目标，网络会脱离瞬时速度场而漂移；加回 FM 损失作为锚即可稳定。</span></li>
+      <li><span>扩展时间区间让一个网络承担 FM 与 CM 两个任务；不动点松弛的目标进一步加速收敛。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

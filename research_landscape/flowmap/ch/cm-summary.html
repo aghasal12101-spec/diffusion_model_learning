@@ -1,0 +1,78 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">一致性模型 · 第 7 讲 · 收束</p>
+    <h1>总结：<em>给自洽找一个锚</em></h1>
+    <p class="lede">六篇论文放在一起看，一致性模型的演化就是不断给"自洽"这个自指目标加约束：扩散预训练、精心的参数化、flow matching、分布层面的反向散度。这一讲做对照，并和 flow map、DMD 两个分支对接。</p>
+    <div class="byline"><span>覆盖 <b>6 篇论文</b></span></div>
+  </div>
+  <aside class="aside"></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>对照表</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>论文</th><th>时间</th><th>稳定靠什么</th><th>老师</th><th>代表结果</th></tr></thead>
+        <tbody>
+          <tr><td>CM</td><td>离散</td><td>EMA 目标网络、步数调度</td><td>CD 要 / CT 不要</td><td>ImageNet 64 CD 1 步 6.20</td></tr>
+          <tr><td>ECT</td><td>离散，\(\Delta t\to0\)</td><td>扩散预训练起步、\(\Delta t\) 课程</td><td>不要（从扩散模型微调）</td><td>ImageNet 64 2 步 1.67</td></tr>
+          <tr><td>sCM</td><td>连续</td><td>TrigFlow、位置编码、切向量归一化</td><td>sCD 要 / sCT 不要</td><td>ImageNet 512 sCD 2 步 1.88</td></tr>
+          <tr><td>FACM</td><td>连续</td><td>FM 锚 + 扩展时间区间</td><td>蒸馏为主</td><td>ImageNet 256 1 步 1.70</td></tr>
+          <tr><td>rCM</td><td>连续</td><td>sCM 简化 + DMD 正则 + 高精度时间</td><td>要</td><td>Wan 14B 2 步 VBench 85.05</td></tr>
+          <tr><td>DE-CM</td><td>连续</td><td>FM 作左边界 + N2N</td><td>要</td><td>ImageNet 256 1 步 1.70</td></tr>
+        </tbody>
+      </table></div>
+      <p>趋势很明显：<b>纯粹的一致性目标越来越少，混合目标越来越多</b>。FACM、DE-CM 加 FM，rCM 加 DMD，MeanFlow（flow map 分支）在同一个网络里同时学 \(r=t\) 与 \(r\lt t\)。一致性正在从"唯一目标"变成"少步能力的来源之一"。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>和另外两个分支的关系</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th></th><th>一致性模型</th><th>flow map</th><th>分布匹配蒸馏</th></tr></thead>
+        <tbody>
+          <tr><td>学什么</td><td>\(X_{t\to0}\)</td><td>\(X_{t\to r}\)，任意 \(r\)</td><td>一个推前分布正确的生成器</td></tr>
+          <tr><td>训练信号</td><td>沿轨迹导数为零</td><td>Eulerian / Lagrangian 方程</td><td>老师与 fake 的 score 之差</td></tr>
+          <tr><td>散度（rCM 的归类）</td><td>前向：覆盖模式</td><td>前向</td><td>反向：寻找模式</td></tr>
+          <tr><td>多样性 / 细节</td><td>多样性好，细节偏弱</td><td>同左</td><td>细节好，多样性差</td></tr>
+          <tr><td>多步采样</td><td>每步跳回 0，误差累积</td><td>可以 Euler 式不重叠</td><td>固定的几个时间点</td></tr>
+        </tbody>
+      </table></div>
+      <p>flow map 是一致性模型的推广：把终点从 0 放开到任意 \(r\)，正好解决了 DE-CM 所说的"长跳"问题。DE-CM 的 N2N 也是在往这个方向走一步，只是只选了 \(r\to0\) 这一族。</p>
+    </div>
+    <aside class="aside"><p>可以回到"前向 / 反向散度"实验（第 5 讲），把 \(\lambda\) 从 0 拖到 1，体会两种目标的区别。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>还没解决的问题</h2>
+      <ul class="plain">
+        <li><b>CT 与 CD 的差距。</b>像素空间里 sCT 甚至优于 sCD，潜空间里却明显更差。是 CT 的方差问题，还是潜空间本身不适合一致性模型？</li>
+        <li><b>JVP 的工程代价。</b>每个大模型都要重写注意力的 JVP、处理精度。FACM 发现有限差分在 14B 上会给出方向相反的导数。有没有不需要 JVP 又不损失精度的目标？（flow map 分支的 SoFlow、Euler Mean Flows 是一种回答。）</li>
+        <li><b>锚该多重。</b>FACM 发现预热后 FM 权重小到 \(10^{-8}\) 也能稳定，说明锚的作用可能主要在训练早期。这背后的机制还不清楚。</li>
+        <li><b>前向与反向散度的最佳组合。</b>rCM 只在数量级上搜索 \(\lambda\)。是否存在按时间、按样本自适应的组合？</li>
+      </ul>
+      <p>适合小算力的切入点：在二维或 CIFAR-10 上比较 CM / FACM / DE-CM 的训练稳定性（梯度范数、崩溃频率），以及多步采样时质量随步数的变化曲线。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>全程小结</h2>
+    <ol>
+      <li><span>一致性函数是终点固定的 flow map；自洽目标需要边界条件和"锚"才能稳定。</span></li>
+      <li><span>稳定化的演进：步数调度 → 扩散预训练 → 参数化与归一化 → 显式 FM 锚 → 反向散度正则。</span></li>
+      <li><span>一致性模型覆盖模式、多样性好；与 DMD 结合可以补上细节。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

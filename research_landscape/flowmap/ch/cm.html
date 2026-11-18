@@ -1,0 +1,72 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">一致性模型 · 第 1 讲 · ICML 2023</p>
+    <h1>Consistency Models：<em>CD 与 CT</em></h1>
+    <p class="lede">你已经学过这篇，这一讲只做复习，并把后面几篇要改动的地方标出来：参数化、目标网络、度量、离散步数的调度，以及 CT 的无偏估计。</p>
+    <div class="byline"><span>作者 <b>Song, Dhariwal, Chen, Sutskever</b></span><span>arXiv <b><a href="https://arxiv.org/abs/2303.01469" target="_blank" rel="noopener">2303.01469</a></b></span><span>ImageNet 64 <b>CD 1 步 6.20</b></span></div>
+    <div class="tagrow"><span>自洽性</span><span>CD</span><span>CT</span><span>EMA 目标网络</span></div>
+  </div>
+  <aside class="aside"><p>原文记号：EDM 的 \(x_t=x+t\epsilon\)，\(t\in[\epsilon,T]\)，\(T=80\)。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>模型与采样</h2>
+      <p>参数化 \(f_\theta(x,t)=c_{\text{skip}}(t)x+c_{\text{out}}(t)F_\theta(x,t)\)，\(c_{\text{skip}}(\epsilon)=1\)、\(c_{\text{out}}(\epsilon)=0\)，保证边界条件。一步采样就是 \(f_\theta(x_T,T)\)。多步采样交替"去噪到 0"和"重新加噪到较小的 \(t\)"：</p>
+      <div class="display">$$\hat x\leftarrow f_\theta(x_{\tau_n},\tau_n),\qquad x_{\tau_{n+1}}=\hat x+\sqrt{\tau_{n+1}^2-\epsilon^2}\,z. \tag{1}$$</div>
+      <p>这种"每步都跳回 0"的多步采样，正是 DE-CM（第 6 讲）批评的"长跳累积误差"。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>CD 与 CT</h2>
+      <p>把 \([\epsilon,T]\) 分成 \(N\) 段，要求相邻时间点输出相同：</p>
+      <div class="display">$$\mathcal L^N_{\text{CD}}=\mathbb E\Big[\lambda(t_n)\,d\big(f_\theta(x_{t_{n+1}},t_{n+1}),\ f_{\theta^-}(\hat x^\phi_{t_n},t_n)\big)\Big], \tag{2}$$</div>
+      <p>\(\hat x^\phi_{t_n}\) 由老师的 ODE 求解器从 \(x_{t_{n+1}}\) 走一步得到（Heun 最好）；\(\theta^-\) 是 \(\theta\) 的 EMA。定理：如果 CD 损失为零、老师 ODE 求解器的局部误差是 \(O(\Delta t^{p+1})\)，则一致性模型的误差是 \(O(\Delta t^p)\)。</p>
+      <p>CT 把老师换成无偏估计：\(\nabla\log p_t(x_t)=-\mathbb E\big[(x_t-x)/t^2\mid x_t\big]\)。用 Euler 求解器时，这等价于用同一个 \(z\) 构造 \(x_{t_n}=x+t_nz\)、\(x_{t_{n+1}}=x+t_{n+1}z\)：</p>
+      <div class="display result">$$\mathcal L^N_{\text{CT}}=\mathbb E\Big[\lambda(t_n)\,d\big(f_\theta(x+t_{n+1}z,t_{n+1}),\ f_{\theta^-}(x+t_nz,t_n)\big)\Big],\qquad \mathcal L^N_{\text{CD}}=\mathcal L^N_{\text{CT}}+o(\Delta t). \tag{3}$$</div>
+      <p>作者的解释：\(N\) 小时 CT 损失方差小、偏差大，收敛快；\(N\) 大时方差大、偏差小，最终质量好。所以训练中按调度函数 \(N(k)\) 逐渐增大步数，EMA 衰减率 \(\mu(k)\) 同步调整。</p>
+    </div>
+    <aside class="aside">
+      <p>附录 B 已经给出了连续时间（\(N\to\infty\)）版本，需要前向模式自动微分（即 JVP）。当时实验效果不好，sCM 才把它真正做稳。</p>
+      <p>CD 的最佳配置：LPIPS 度量、Heun 求解器、\(N=18\)。后来 iCT 换成伪 Huber 度量，避免 LPIPS 带来的评测偏差。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>数据集</th><th>方法</th><th>1 步 FID</th><th>2 步 FID</th></tr></thead>
+        <tbody>
+          <tr><td>CIFAR-10</td><td>CD（LPIPS）</td><td>3.55</td><td>2.93</td></tr>
+          <tr><td>CIFAR-10</td><td>CT</td><td>8.70</td><td>5.83</td></tr>
+          <tr><td>ImageNet 64</td><td>CD</td><td>6.20</td><td>4.70</td></tr>
+          <tr><td>ImageNet 64</td><td>CT</td><td>13.0</td><td>11.1</td></tr>
+          <tr><td>ImageNet 64</td><td>PD（渐进蒸馏）</td><td>15.39</td><td>8.95</td></tr>
+        </tbody>
+      </table></div>
+      <p>同一个初始噪声下，CT 和 EDM 生成的图像结构高度相似，作者以此说明 CT 不容易模式坍缩。CM 还支持零样本编辑：上色、超分、修补都只需修改多步采样过程。</p>
+    </div>
+    <aside class="aside"><p>后续数字的参照：iCT 把 CT 推到 ImageNet 64 一步 4.02；ECT 2.49；sCT 2.04。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>参数化强制边界条件；相邻时间点的输出一致，目标用 EMA 网络。</span></li>
+      <li><span>CD 用老师 ODE 走一步；CT 用同一个噪声构造相邻点，二者差 \(o(\Delta t)\)。</span></li>
+      <li><span>离散步数 \(N\) 是偏差—方差的旋钮，需要课程式调度；连续时间版本当时不稳定。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

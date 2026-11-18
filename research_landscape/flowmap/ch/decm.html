@@ -1,0 +1,74 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">一致性模型 · 第 6 讲 · 2026</p>
+    <h1>DE-CM：<em>只训练三类关键子轨迹</em></h1>
+    <p class="lede">flow map 可以学任意两个时间之间的跳跃，但全部子轨迹 \(\{(t,s)\}\) 都训练既慢又不稳。DE-CM 认为只要三类子轨迹就够了：一致性轨迹（任意点到数据）负责少步，瞬时轨迹（flow matching）负责稳定，噪声到带噪点的映射（N2N）负责多步采样时不累积误差。ImageNet 256 一步 FID 1.70，步数加到 50 也不退化。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2602.10764" target="_blank" rel="noopener">2602.10764</a></b></span><span>ImageNet 256 <b>1 步 1.70 · 2 步 1.33</b></span></div>
+    <div class="tagrow"><span>子轨迹选择</span><span>N2N 映射</span><span>边界正则</span><span>蒸馏</span></div>
+  </div>
+  <aside class="aside"><p>原文记号：\(t=0\) 为噪声、\(t=1\) 为数据，\(f_\theta(x_t,t,s)=x_t+(s-t)F_\theta(x_t,t,s)\) 从 \(t\) 跳到 \(s>t\)。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>CM 的两个毛病</h2>
+      <h3>训练不稳</h3>
+      <p>取 OT-FM 参数化，连续时间 CM 的目标可以拆成两项：</p>
+      <div class="display">$$\mathbb E\Big[\underbrace{\|F_\theta(x_t,t)-v_\phi\|_2^2}_{\text{有监督}}+\underbrace{\|F_\theta(x_t,t)-\tilde v\|_2^2}_{\text{自监督}}\Big],\qquad \tilde v=F_{\theta^-}+(1-t)\frac{\mathrm dF_{\theta^-}}{\mathrm dt}. \tag{1}$$</div>
+      <p>分开训练两项，自监督项的梯度波动大得多。两项在网络未收敛时互相拉扯，对一致性的强调会淹没预训练学到的瞬时速度。</p>
+      <h3>采样不灵活</h3>
+      <p>CM 的多步采样每一步都跳回数据端再重新加噪。按 CTM 的分析，这样的长跳在时间上反复重叠，误差累积为 \(\mathcal O(\sqrt{T+t_1+\cdots+t_N})\)；而 Euler 式的"不重叠"采样只有 \(\mathcal O(\sqrt T)\)。结果是：步数固定、多步会累积伪影、对初始噪声敏感。实际上 CM 的质量随步数增加先升后降。</p>
+    </div>
+    <aside class="aside"><p>FACM 也拆出了"瞬时速度监督缺失"这一点。DE-CM 的不同在于明确把 FM 解释为<b>左边界正则</b>，而不是主要训练目标。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>三类子轨迹</h2>
+      <ul class="plain">
+        <li><b>一致性轨迹</b>（\(s=1\)）：标准连续时间 CD，从任意 \(x_t\) 到数据。目标是"当前输出"与"平均速度 \(\bar v=v_\phi+(1-t)\,\mathrm dF_{\theta^-}/\mathrm dt\)"的加权组合，导数用 JVP 计算。</li>
+        <li><b>噪声到带噪点（N2N）</b>（\(r\to0\)，右端 \(t\) 任意）：从纯噪声直接跳到任意中间状态 \(x_t\)，而不是只能跳到数据。这让模型在训练时就见到推理时会遇到的输入，缓解长跳误差。梯度同时用到左右两个端点的速度：</li>
+      </ul>
+      <div class="display">$$g=(\lambda+\gamma)F_{\theta^-}-(\gamma\,v_\phi+\lambda\,v_\psi)-(t-r)\dot F_{\theta^-},\qquad v_\psi=v_{\text{tea}}\big(f_{\theta^-}(x_r,r,t),t\big). \tag{2}$$</div>
+      <ul class="plain">
+        <li><b>瞬时轨迹</b>（\(s=t\)）：flow matching 损失 \(\|F_\theta(x_t,t,t)-v_\phi\|^2\) 加余弦项。在 \(s=t\) 时自监督项恰好为零，梯度完全由真值驱动，这就是左边界条件。它同时保住了预训练模型的多步 ODE 采样能力。</li>
+      </ul>
+    </div>
+    <aside class="aside"><p>N2N 与 BOOT 有相似之处，但出发点不同：BOOT 为无数据蒸馏设计，N2N 由连续时间 CM 推导，用来缓解长跳采样的误差累积。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>ImageNet 256 消融（FID）</th><th>1 步</th><th>2 步</th><th>4 步</th><th>50 步</th></tr></thead>
+        <tbody>
+          <tr><td>老师（CFG 1.75）</td><td>262.60</td><td>221.03</td><td>87.56</td><td>1.59</td></tr>
+          <tr><td>只用 CD</td><td>3.08</td><td>2.50</td><td>2.54</td><td>6.52</td></tr>
+          <tr><td>FM + CD</td><td>1.78</td><td>1.41</td><td>1.62</td><td>1.78</td></tr>
+          <tr><td>FM + N2N（没有 CD）</td><td>441.66</td><td>297.28</td><td>132.60</td><td>1.41</td></tr>
+          <tr><td>FM + CD + N2N（完整）</td><td>1.70</td><td>1.33</td><td>1.41</td><td>1.26</td></tr>
+        </tbody>
+      </table></div>
+      <p>几点值得注意：只用 CD 时步数加到 50 反而变差（6.52），正是长跳误差累积；加上 FM 后少步和多步都改善；没有 CD 就没有少步能力；再加 N2N，4 步和 50 步进一步变好。完整模型用同一组参数，1 步到 50 步都表现稳定。文生图实验中，对照方法要么在少步时失败（SD3.5-Medium、FLUX.1-Dev），要么在多步时过饱和（LCM、CTM、PCM、Hyper-SD）。8 张 GPU 训练 16 GPU 小时的对比中，DE-CM 比 MeanFlow 更清晰、比 sCM 伪影更少。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>CM 目标 = 有监督项 + 自监督项；后者不稳，需要 FM 作为左边界正则。</span></li>
+      <li><span>多步 CM 采样每步跳回数据端，误差累积；N2N 让模型学会从噪声跳到任意中间点。</span></li>
+      <li><span>CD + N2N + FM 三类子轨迹足以稳定训练，并支持 1 到 50 步。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

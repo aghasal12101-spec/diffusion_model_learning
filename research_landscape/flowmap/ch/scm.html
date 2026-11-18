@@ -1,0 +1,98 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">一致性模型 · 第 3 讲 · ICLR 2025</p>
+    <h1>sCM：<em>把连续时间一致性模型做稳</em></h1>
+    <p class="lede">连续时间 CM 没有离散化误差，但一直训不稳。sCM 逐项拆开训练梯度里的切向量，找到不稳定的来源，主要是时间嵌入对 \(t\) 的导数。然后给出一组修正：TrigFlow 参数化、恒等时间变换与位置编码、自适应双重归一化、切向量归一化和自适应权重。模型扩展到 1.5B，ImageNet 512 两步 FID 1.88。</p>
+    <div class="byline"><span>作者 <b>Lu, Song</b>（OpenAI）</span><span>arXiv <b><a href="https://arxiv.org/abs/2410.11081" target="_blank" rel="noopener">2410.11081</a></b></span><span>ImageNet 512 <b>sCD 2 步 1.88</b></span></div>
+    <div class="tagrow"><span>TrigFlow</span><span>JVP</span><span>切向量归一化</span><span>sCT / sCD</span></div>
+  </div>
+  <aside class="aside"><p>原题 "Simplifying, Stabilizing &amp; Scaling Continuous-Time Consistency Models"，s 就是这三个词。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>连续时间的训练梯度</h2>
+      <p>用平方 L2 并令 \(\Delta t\to0\)，CM 原文已经证明离散损失的梯度收敛到</p>
+      <div class="display">$$\nabla_\theta\,\mathbb E\Big[w(t)\,f_\theta^\top(x_t,t)\,\frac{\mathrm df_{\theta^-}(x_t,t)}{\mathrm dt}\Big],\qquad \frac{\mathrm df_{\theta^-}}{\mathrm dt}=\nabla_xf_{\theta^-}\frac{\mathrm dx_t}{\mathrm dt}+\partial_tf_{\theta^-}. \tag{1}$$</div>
+      <p>切向量 \(\mathrm df_{\theta^-}/\mathrm dt\) 用一次 JVP 计算，方向是 \((\mathrm dx_t/\mathrm dt,\,1)\)。\(\mathrm dx_t/\mathrm dt\) 在 sCD 里来自老师，在 sCT 里用 \(x_0\) 与噪声的无偏估计。没有离散化误差，但梯度完全依赖这个切向量，它一抖训练就崩。</p>
+    </div>
+    <aside class="aside"><p>和 MeanFlow 对照：MeanFlow 的目标 \(u=v-(t-r)\,\mathrm du/\mathrm dt\) 里也有同样的 JVP 项，所以两者的稳定性问题相通。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>TrigFlow：一个更干净的参数化</h2>
+      <p>令 \(z\sim\mathcal N(0,\sigma_d^2I)\)，\(x_t=\cos(t)x_0+\sin(t)z\)，\(t\in[0,\tfrac\pi2]\)。它同时满足 EDM 的方差原则，又是 flow matching 和 v-预测的特例：</p>
+      <div class="display">$$f_\theta(x_t,t)=\cos(t)\,x_t-\sin(t)\,\sigma_dF_\theta\big(x_t/\sigma_d,\,c_{\text{noise}}(t)\big). \tag{2}$$</div>
+      <p>这恰好是 PF-ODE 的一步一阶解。切向量为</p>
+      <div class="display">$$\frac{\mathrm df_{\theta^-}}{\mathrm dt}=-\cos(t)\Big(\sigma_dF_{\theta^-}-\frac{\mathrm dx_t}{\mathrm dt}\Big)-\sin(t)\Big(x_t+\sigma_d\frac{\mathrm dF_{\theta^-}}{\mathrm dt}\Big). \tag{3}\label{eq:tangent}$$</div>
+    </div>
+    <aside class="aside"><p>rCM（第 5 讲）说明：任何噪声调度的老师都可以通过匹配信噪比 \(\sigma/\alpha=\tan t\) 包装成 TrigFlow 形式，不需要重新训练。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>不稳定从哪来</h2>
+      <p>式 \eqref{eq:tangent} 中 \(F_{\theta^-}\)、\(\mathrm dx_t/\mathrm dt\)、\(x_t\) 都比较稳定，\(\nabla_xF\cdot\mathrm dx_t/\mathrm dt\) 也良态。罪魁是时间偏导：</p>
+      <div class="display">$$\sin(t)\,\partial_tF_{\theta^-}=\sin(t)\,\frac{\partial c_{\text{noise}}}{\partial t}\cdot\frac{\partial\,\text{emb}(c_{\text{noise}})}{\partial c_{\text{noise}}}\cdot\frac{\partial F_{\theta^-}}{\partial\,\text{emb}}. \tag{4}$$</div>
+      <ul class="plain">
+        <li><b>时间变换</b>：EDM 的 \(c_{\text{noise}}\propto\log(\sigma_d\tan t)\) 使 \(\sin(t)\,\partial_tc_{\text{noise}}=1/\cos t\)，在 \(t\to\pi/2\) 时发散。改用 \(c_{\text{noise}}(t)=t\)。</li>
+        <li><b>时间嵌入</b>：Fourier 嵌入 \(\sin(s\cdot2\pi\omega c+\phi)\) 的导数正比于尺度 \(s\)，尺度大就振荡剧烈。改用位置编码（相当于 \(s\approx0.02\)）。这也解释了 iCT 早先"Fourier 尺度要小"的经验。</li>
+        <li><b>AdaGN</b>：iCT 发现它导致 CM 发散。改为自适应双重归一化 \(y=\text{norm}(x)\odot\text{pnorm}(s(t))+\text{pnorm}(b(t))\)。</li>
+      </ul>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>训练目标上的两道保险</h2>
+      <p><b>切向量归一化</b>：把 \(\mathrm df_{\theta^-}/\mathrm dt\) 换成 \(\frac{\mathrm df_{\theta^-}/\mathrm dt}{\|\mathrm df_{\theta^-}/\mathrm dt\|+c}\)，\(c=0.1\)；或截断到 \([-1,1]\)。两者都显著改善。</p>
+      <p><b>自适应权重</b>：利用恒等式 \(\nabla_\theta\mathbb E[F_\theta^\top y]=\tfrac12\nabla_\theta\mathbb E\|F_\theta-F_{\theta^-}+y\|^2\)，把梯度写成一个可学习权重的回归：</p>
+      <div class="display result">$$\mathcal L_{\text{sCM}}=\mathbb E\Big[\frac{e^{w_\phi(t)}}{D}\Big\|F_\theta-F_{\theta^-}-\cos(t)\frac{\mathrm df_{\theta^-}}{\mathrm dt}\Big\|_2^2-w_\phi(t)\Big]. \tag{5}$$</div>
+      <p>\(w_\phi\) 与网络一起训练，免去手工设计权重。再加先验权重 \(1/(\sigma_d\tan t)\) 和对数正态的时间采样。另外两个可选技巧：从扩散模型微调起步；"切向量预热"，把式 \eqref{eq:tangent} 第二项的系数从 \(0\) 线性增加到 \(\sin t\)。</p>
+      <p>大模型上的工程：重排 JVP 的输入以避免 FP16 溢出；实现 Flash Attention 的 JVP 版本，一次前向同时算注意力和它的切向量。</p>
+    </div>
+    <aside class="aside"><p>rCM 后来指出：在切向量归一化之下，式 (5) 括号内的平方几乎恒为常数，所以自适应权重其实可以省掉（AYF 也有同样观察）。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">5</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>数据集</th><th>方法</th><th>1 步 FID</th><th>2 步 FID</th></tr></thead>
+        <tbody>
+          <tr><td>CIFAR-10</td><td>sCT</td><td>2.85</td><td>2.06</td></tr>
+          <tr><td>ImageNet 64</td><td>sCT</td><td>2.04</td><td>1.48</td></tr>
+          <tr><td>ImageNet 64</td><td>sCD</td><td>2.44</td><td>1.66</td></tr>
+          <tr><td>ImageNet 512，1.5B</td><td>sCT-XXL</td><td>4.29</td><td>3.76</td></tr>
+          <tr><td>ImageNet 512，1.5B</td><td>sCD-XXL</td><td>2.28</td><td>1.88</td></tr>
+        </tbody>
+      </table></div>
+      <p>几点观察：连续时间在所有离散步数 \(N\) 下都优于离散时间版本（离散版本 \(N>1024\) 后还会因数值精度变差）；sCD 的 FID 与同尺寸老师保持固定比例，说明它和老师一样可扩展；两步 sCD 只用不到老师 20% 的训练算力就接近老师。sCT 在小分辨率上比 sCD 好，在潜空间的 ImageNet 512 上不如 sCD，作者归因于 CT 的方差。</p>
+      <p>和 VSD（即 DMD 式的反向散度蒸馏）对比：VSD 像加大 CFG 一样提高精度、降低召回，引导强度大时严重；sCD 多样性更好。这一点正是 rCM 把两者结合的出发点。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>连续时间 CM 的梯度完全依赖切向量 \(\mathrm df/\mathrm dt\)，不稳定主要来自时间嵌入的偏导。</span></li>
+      <li><span>TrigFlow + 恒等时间变换 + 位置编码 + 双重归一化 稳住网络；切向量归一化 + 自适应权重 稳住目标。</span></li>
+      <li><span>扩展到 1.5B，sCD 与老师同步变好；但需要改网络结构，且潜空间里 sCT 不如 sCD。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

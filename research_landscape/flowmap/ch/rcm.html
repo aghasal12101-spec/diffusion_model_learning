@@ -1,0 +1,107 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">一致性模型 · 第 5 讲 · ICLR 2026</p>
+    <h1>rCM：<em>前向散度 + 反向散度</em></h1>
+    <p class="lede">rCM 第一次把连续时间 CM 推到 10B 以上的文生图、文生视频模型。规模上去以后，纯 sCM 在小字渲染、视频的时序一致性上有明显瑕疵。作者从"散度"的角度解释：CM 是前向散度，覆盖模式但细节差；DMD 是反向散度，细节好但丢多样性。把 DMD 当作一个权重很小的"长跳正则"加到 sCM 上，质量追平 DMD2，多样性明显更好。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2510.08431" target="_blank" rel="noopener">2510.08431</a></b></span><span>Wan2.1 14B <b>2 步 VBench 85.05</b></span></div>
+    <div class="tagrow"><span>sCM + DMD</span><span>前向 / 反向散度</span><span>FlashAttention JVP</span><span>视频</span></div>
+  </div>
+  <aside class="aside"><p>这一讲把两个分支接在一起：分布匹配蒸馏一支总结里提到的"散度选择"问题，在这里有一个具体的答案。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>把 sCM 放大以后</h2>
+      <p>工程上先简化 sCM：通过匹配信噪比把任意噪声调度的老师包装成 TrigFlow 形式；现代网络（位置编码、AdaLN、QK 归一化）不需要 sCM 的结构修改；保留切向量归一化，去掉自适应权重：</p>
+      <div class="display">$$\mathcal L_{\text{sCM}}=\mathbb E\Big[\Big\|F_\theta-F_{\theta^-}-\frac{g}{\|g\|_2^2+c}\Big\|_2^2\Big],\qquad g=\cos(t)\frac{\mathrm df_{\theta^-}}{\mathrm dt}. \tag{1}$$</div>
+      <p>基础设施：FlashAttention-2 的 JVP 内核（Triton 实现，支持自注意力和交叉注意力），并让 JVP 与 FSDP、上下文并行兼容。</p>
+      <p>结果：纯 sCM 能生成清晰图像，但在需要高精度的地方出问题。文生图里小字渲染变形，而且加大模型也解决不了；文生视频里纹理模糊、物体几何跨帧不稳定（例如物体互相穿透）。</p>
+    </div>
+    <aside class="aside"><p>MeanFlow 的自适应权重 \(1/(\|\Delta\|^2+c)^p\) 在 \(p=1\) 时与切向量归一化相同。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>误差累积的解释</h2>
+      <p>sCM 的学习目标是</p>
+      <div class="display">$$\frac{\mathrm df_{\theta^-}}{\mathrm dt}=-\class{ta}{\cos(t)}\big(F_{\theta^-}-F_{\text{teacher}}\big)-\class{tb}{\sin(t)}\Big(x_t+\underbrace{\frac{\mathrm dF_{\theta^-}}{\mathrm dt}}_{\text{自反馈（JVP）}}\Big). \tag{2}$$</div>
+      <p>小 \(t\) 时学生接近老师；训练中误差从小 \(t\) 传到大 \(t\)，并被 JVP 自反馈放大。\(t\) 大时 <span class="hl-a">\(\cos t\)</span> 趋于 0，老师的监督消失，学习完全由 JVP 主导，而 JVP 在 BF16 下数值脆弱。一致性模型本质上在学一个积分，越长的跳跃误差越大。</p>
+    </div>
+    <aside class="aside"><p>和 FACM 的诊断对照：FACM 说"丢了瞬时速度的锚"，rCM 说"老师监督在大 \(t\) 消失"。两者指的是同一处薄弱环节。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>用反向散度修补长跳</h2>
+      <p>作者把蒸馏方法按散度分成两类：</p>
+      <ul class="plain">
+        <li><b>前向散度</b>（如 CM）：目标定义在离线数据（真实或老师生成）上，惩罚"低估任何训练样本的似然"，倾向覆盖模式，密度摊开、样本质量偏低；</li>
+        <li><b>反向散度</b>（如 DMD）：在学生自己生成的样本上监督，倾向寻找模式，质量高但多样性低。</li>
+      </ul>
+      <p>两者互补，于是加一个 DMD 项作为"长跳正则"：</p>
+      <div class="display result">$$\mathcal L_{\text{rCM}}=\mathcal L_{\text{sCM}}+\lambda\,\mathcal L_{\text{DMD}},\qquad \lambda=0.01. \tag{3}$$</div>
+      <p>DMD 需要学生的生成样本。CM 支持任意步数采样，所以 rollout 时随机选步数 \(N\in[1,N_{\max}]\)，时间点也随机下降（不像 DMD2 那样固定），只对最后一步反传 DMD 损失。fake score 网络照常用 flow matching 跟踪学生。</p>
+
+      <figure class="lab" data-lab="divergence" data-lambda="0">
+        <figcaption>一维的老师分布有三个峰，学生只有一个高斯的容量。<b>\(\lambda=0\)（纯反向 KL，类似 DMD）</b>：学生只占中间一个峰，形状很"清晰"，另外两个峰丢了。把 \(\lambda\) 拖到 <b>1（纯前向 KL，类似 CM）</b>：学生张开盖住全部三个峰，但峰之间也填上了不存在的质量，对应"模糊"。切到"两个等权高斯"，容量变大，两种散度的差别依然存在。rCM 的 \(\lambda\) 就是在这条连续谱上选一个点。</figcaption>
+      </figure>
+    </div>
+    <aside class="aside">
+      <p>这个实验只示意散度本身的性质。CM 的目标并不严格等于前向 KL，"前向 / 反向"是 rCM 作者的定性归类。</p>
+      <p>同样的思路在别处也出现：DDO 在最大似然训练里加反向 KL；DDRL 在扩散 RL 中加 SFT 以防奖励投机。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>稳定的时间导数</h2>
+      <p>长时间训练后仍可能突然崩溃，来源还是时间嵌入的偏导 \(\partial_tF_{\theta^-}\)。两种插件式的修复：</p>
+      <ul class="plain">
+        <li><b>半连续时间</b>：\(\nabla_xF\cdot F_{\text{teacher}}\) 用 JVP 精确算，\(\partial_tF\) 用 \(\Delta t=10^{-4}\) 的有限差分近似。2B 文生图稳定，无需改结构；</li>
+        <li><b>高精度时间</b>：10B 以上和视频任务里有限差分对 \(\Delta t\) 敏感，于是回到完整 JVP，但把所有时间嵌入层强制用 FP32。</li>
+      </ul>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">5</span>结果</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>模型</th><th>步数</th><th>GenEval / VBench 总分</th><th>说明</th></tr></thead>
+        <tbody>
+          <tr><td>Cosmos-Predict2 14B 老师</td><td>35×2</td><td>GenEval 0.84</td><td></td></tr>
+          <tr><td>Cosmos-Predict2 14B + rCM</td><td>1 / 4</td><td>GenEval 0.82 / 0.83</td><td></td></tr>
+          <tr><td>Cosmos-Predict2 2B + DMD2</td><td>4</td><td>GenEval 0.80</td><td>rCM 2B 4 步为 0.81</td></tr>
+          <tr><td>Wan2.1 14B 老师</td><td>50×2</td><td>VBench 83.58</td><td>0.18 FPS</td></tr>
+          <tr><td>Wan2.1 14B + rCM</td><td>2</td><td>VBench 85.05</td><td>8.3 FPS</td></tr>
+          <tr><td>Wan2.1 1.3B + DMD2 / rCM</td><td>4</td><td>VBench 84.56 / 84.43</td><td>rCM 多样性明显更好</td></tr>
+        </tbody>
+      </table></div>
+      <p>对 \(\lambda\in\{1,0.1,0.01,0.001\}\) 的网格搜索：\(\lambda\) 越大（DMD 越强）质量越好、多样性越差。按数量级看，0.01 是"能保住质量的最小值"，是质量与多样性的平衡点。总体加速 15 到 50 倍。</p>
+      <p>作者展望：自回归视频里主流的 Self-Forcing 本质上是反向 KL 风格的 DMD；用因果老师做"teacher forcing"式的前向散度蒸馏，可能补上多样性与运动动态。</p>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>放大到 10B+ 后，sCM 的长跳误差在细节和时序上暴露出来：大 \(t\) 时老师监督消失、JVP 自反馈主导。</span></li>
+      <li><span>CM（前向散度）覆盖模式，DMD（反向散度）提升质量；以 \(\lambda=0.01\) 相加，兼得两者。</span></li>
+      <li><span>工程上：FlashAttention JVP、FSDP/CP 兼容、半连续或高精度时间导数。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>
