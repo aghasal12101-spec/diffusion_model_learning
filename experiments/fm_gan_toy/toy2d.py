@@ -243,7 +243,9 @@ def mode_stats(x, centers, radius=0.3):
     good = dmin < radius
     counts = torch.bincount(idx[good], minlength=centers.shape[0]).float()
     covered = int((counts > 0.02 * len(x) / centers.shape[0]).sum())
-    return {"precision": float(good.float().mean()), "modes": covered}
+    w = counts / counts.sum().clamp(min=1)
+    tv = float(0.5 * (w - 1.0 / centers.shape[0]).abs().sum())
+    return {"precision": float(good.float().mean()), "modes": covered, "mode_tv": tv}
 
 
 def evaluate(G, args, device, n=2000, nfes=(1, 2, 4, 8)):
@@ -304,7 +306,8 @@ def run(variant, seed, args, device, base_state):
         loss, st = lmf, {}
         if variant != "none":
             lG, st = adv_step(variant, G, D, optD, x, eps, args)
-            loss = lmf + args.lam * lG
+            if it >= args.d_warmup:                 # first train D alone, then couple
+                loss = lmf + args.lam * lG
         optG.zero_grad(); loss.backward()
         torch.nn.utils.clip_grad_norm_(G.parameters(), 1.0); optG.step()
         with torch.no_grad():
@@ -330,9 +333,10 @@ def main():
     p.add_argument("--steps_b", type=int, default=3000, help="phase B: + adversarial")
     p.add_argument("--lr_a", type=float, default=1e-3)
     p.add_argument("--lr_b", type=float, default=1e-4)
-    p.add_argument("--lr_d", type=float, default=1e-4)
-    p.add_argument("--lam", type=float, default=0.1, help="adversarial weight")
-    p.add_argument("--n_d", type=int, default=2, help="D updates per G update")
+    p.add_argument("--lr_d", type=float, default=4e-4)
+    p.add_argument("--lam", type=float, default=0.5, help="adversarial weight")
+    p.add_argument("--n_d", type=int, default=4, help="D updates per G update")
+    p.add_argument("--d_warmup", type=int, default=500, help="phase-B steps where only D is trained")
     p.add_argument("--gp", type=float, default=0.1, help="R1/R2 weight (RpGAN variants)")
     p.add_argument("--cp", type=float, default=1e-3, help="centering penalty (LS variants)")
     p.add_argument("--ema", type=float, default=0.999)
