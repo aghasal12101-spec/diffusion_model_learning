@@ -25,6 +25,10 @@
 
 ## 在 Colab 上运行
 
+最简单：直接打开笔记本 [colab_toy2d.ipynb](https://colab.research.google.com/github/aghasal12101-spec/diffusion_model_learning/blob/claude/vigilant-archimedes-yp29we/experiments/fm_gan_toy/colab_toy2d.ipynb)，运行时选 A100，点“全部运行”。它会自动拉取最新代码、跑实验、画图，并下载 `results.zip`。
+
+手动方式：
+
 1. 新建笔记本，运行时类型选 A100。
 2. 把 `toy2d.py` 和 `plot.py` 上传到左侧“文件”面板（或放进 Google Drive 后挂载）。
 3. 运行：
