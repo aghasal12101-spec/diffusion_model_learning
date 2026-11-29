@@ -11,6 +11,7 @@ import json
 import os
 import shutil
 import tempfile
+import time
 
 import numpy as np
 import torch
@@ -78,6 +79,7 @@ def main():
     res = {"ckpt": args.ckpt, "step": step, "phase": targs["phase"], "variant": targs.get("variant"), "n": args.n, "fid": {}}
     for k in [int(v) for v in args.nfe.split(",")]:
         gen = torch.Generator(device=device).manual_seed(args.seed)
+        t0 = time.time()
         tmp = tempfile.mkdtemp(prefix=f"gen_nfe{k}_")
         idx = 0
         while idx < args.n:
@@ -91,12 +93,15 @@ def main():
             for im in imgs:
                 Image.fromarray(im).save(os.path.join(tmp, f"{idx:06d}.png"))
                 idx += 1
+            if idx % 2000 < b or idx == args.n:
+                print(f"  NFE {k}: generated {idx}/{args.n} images ({time.time() - t0:.0f}s)", flush=True)
         if not args.no_fid:
             from cleanfid import fid
+            print(f"  NFE {k}: computing FID (first run downloads Inception and CIFAR-10 statistics) ...", flush=True)
             score = fid.compute_fid(tmp, dataset_name="cifar10", dataset_res=32, dataset_split="train",
                                     mode="clean", device=device, verbose=False, num_workers=args.workers)
             res["fid"][k] = float(score)
-            print(f"step {step}  NFE {k}  FID {score:.2f}", flush=True)
+            print(f"step {step}  NFE {k}  FID {score:.2f}  ({time.time() - t0:.0f}s)", flush=True)
         shutil.rmtree(tmp)
     path = os.path.join(out_dir, f"eval_n{args.n}.json")
     with open(path, "w") as f:
