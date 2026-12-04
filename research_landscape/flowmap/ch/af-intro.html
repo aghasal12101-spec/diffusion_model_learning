@@ -1,0 +1,104 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">对抗 flow 深读 · 第 0 讲 · 导论</p>
+    <h1>一条线，三篇论文：<em>让判别器学一个流</em></h1>
+    <p class="lede">AFM、CAFM、CAMF 是同一条研究线上的三步：先让 GAN 学一个确定的传输映射，再把对抗训练推到连续时间的速度场，最后有人把它改造成给 MeanFlow 的区间跳跃打分。这一讲交代三篇的关系、共同的记号，以及贯穿整个分支的那个问题：判别器到底约束了什么。</p>
+    <div class="byline"><span>覆盖 <b>3 篇论文</b></span><span>已发表 <b>AFM（ICML 2026）· CAFM（ECCV 2026）</b></span><span>在投 <b>CAMF</b></span></div>
+    <div class="tagrow"><span>对抗训练</span><span>最优传输</span><span>JVP 判别器</span><span>可辨识性</span></div>
+  </div>
+  <aside class="aside"><p>这一分支比其他分支读得更细：已发表的两篇按"方法 → 论文自己的理论 → 实验"逐节精读；在投的 CAMF 以审稿人的视角批判性地读。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>三篇论文的关系</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th></th><th>AFM</th><th>CAFM</th><th>CAMF</th></tr></thead>
+        <tbody>
+          <tr><td>论文</td><td>Adversarial Flow Models</td><td>Continuous Adversarial Flow Models</td><td>Continuous Adversarial MeanFlow</td></tr>
+          <tr><td>状态</td><td>ICML 2026</td><td>ECCV 2026</td><td>在投（arXiv v4）</td></tr>
+          <tr><td>团队</td><td>Lin 等（字节 Seed）</td><td>同一团队</td><td>Bahram 等（ÉTS Montreal、Mila 等），另一团队</td></tr>
+          <tr><td>生成器</td><td>两时间映射 \(G(x_s,s,t)\)</td><td>速度场 \(G(x_t,t)\)</td><td>区间平均速度 \(u_\theta(z_t,r,t)\)</td></tr>
+          <tr><td>判别器比较</td><td>跳跃的端点 \(D(x_t,t)\)</td><td>势函数的方向导数</td><td>势函数在一段区间上的平均变化率</td></tr>
+          <tr><td>训练方式</td><td>从头训练</td><td>主要用于后训练</td><td>先迁移（MF-T），再对抗后训练</td></tr>
+          <tr><td>目标</td><td>一步和少步生成</td><td>改善多步 flow matching 的泛化</td><td>小数据领域迁移下的少步生成</td></tr>
+        </tbody>
+      </table></div>
+      <p>AFM 到 CAFM 是作者自己的延续：AFM 在未来工作里写了"扩展到连续时间"，CAFM 就是这一步。CAMF 由另一个团队完成，它在相关工作里批评前两篇：AFM 的信号随区间缩短而消失，CAFM 只给少步采样根本不走的瞬时速度打分。CAMF 的区间准则在区间趋于零时退化为 CAFM，这是两者在数学上的连接点。</p>
+      <p>要注意三篇的目标并不相同。CAFM 不是少步方法，它关心的是多步 flow matching 在无引导时生成跑偏的问题。CAMF 有一半篇幅在讲领域迁移（把四种参数化的预训练模型统一转成 MeanFlow），读的时候要把这部分和对抗准则分开。</p>
+    </div>
+    <aside class="aside"><p>本讲义已有的"对抗训练"分支里有一讲 AFM 的概要。本分支第 1、2 讲是它的展开版，内容更完整。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>共同的记号</h2>
+      <p>三篇都用线性插值路径，\(t=0\) 是数据、\(t=1\) 是噪声：</p>
+      <div class="display">$$z_t=(1-t)\,x+t\,\varepsilon,\qquad \bar v_t=\frac{\mathrm d z_t}{\mathrm dt}=\varepsilon-x,\qquad v_t(z)=\mathbb E[\bar v_t\mid z_t=z]. \tag{1}$$</div>
+      <p>\(\bar v_t\) 是<b>条件速度</b>，依赖产生 \(z_t\) 的那一对 \((x,\varepsilon)\)；\(v_t\) 是<b>边缘速度</b>，只依赖 \(z_t\) 本身。flow matching 用条件速度做回归目标，却学到边缘速度，原因是平方损失的最优解是条件期望。这个"用条件量代替边缘量"的技巧在三篇里反复出现，也是本分支要反复检查的地方：它只在目标<b>关于条件量是线性的</b>时才成立。</p>
+      <p>边缘速度还可以写成去噪器的形式：由 \(\varepsilon=(z-(1-t)x)/t\) 得到</p>
+      <div class="display">$$v_t(z)=\frac{z-\mathbb E[x\mid z_t=z]}{t},\qquad \mathbb E[x\mid z_t=z]=z-t\,v_t(z). \tag{2}$$</div>
+      <p>所以一个速度场同时隐含了一个去噪器。后面会看到，对抗训练出来的速度场不一定还满足这个关系。</p>
+      <h3>两种对抗损失</h3>
+      <p>AFM 用相对论 GAN（RpGAN），CAFM 和 CAMF 用最小二乘（LS）形式：</p>
+      <div class="display">$$f_{\text{Rp}}(a,b)=-\log\sigma(a-b),\qquad f_{\text{LS}}(a,b)=(a-1)^2+(b+1)^2. \tag{3}$$</div>
+      <p>判别器最小化 \(f(\text{真},\text{假})\)，生成器最小化 \(f(\text{假},\text{真})\)（把两个参数对调）。LS 形式下，常数判别器 \(D\equiv0\) 的损失恰好是 \(1+1=2\)，这个数在第 5 讲会成为判断"判别器有没有看见差别"的标尺。</p>
+    </div>
+    <aside class="aside">
+      <p>AFM 的多步记号是从源时刻 \(s\) 跳到目标时刻 \(t\)（\(t\lt s\)），CAMF 是从 \(t\) 跳到 \(r\)（\(r\lt t\)）。各讲会沿用原论文的记号，并在边注里说明。</p>
+      <p>本讲义其他分支也用同一套记号，所以这里的速度、flow map 都可以和前面的讲次直接对照。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>贯穿全分支的问题：判别器约束了什么</h2>
+      <p>普通 GAN 只约束"生成分布等于数据分布"，不约束噪声被送到哪里。满足条件的传输映射有无穷多个，这是 AFM 的出发点：它用最优传输正则在其中选一个。</p>
+      <p>同样的问题会在更细的层次上重新出现。CAFM 的判别器看的是速度，CAMF 的判别器看的是一段跳跃。它们能不能把速度场、flow map 本身确定下来？还是只确定了某种"分布层面"的量？本讲义把这个问题叫做<b>可辨识性</b>：给定一个准则，哪些生成器在它看来是一样好的。</p>
+      <div class="thm def">
+        <div class="thm-label">预告 <i>（第 5 讲详细推导并验证）</i></div>
+        <p>CAFM 的判别器只能看见"速度误差是否改变各时刻的边缘分布"：凡是满足 \(\nabla\!\cdot\!(p_t\,e)=0\) 的速度误差 \(e\)，最优判别器都是常数，生成器拿不到任何梯度。CAMF 与 AFM 的准则同理，只约束每个区间上的推前分布。两篇论文的后训练阶段都只有对抗项，所以这个"看不见"的方向上没有任何力。</p>
+      </div>
+      <p>这个结论不否定两篇论文的实验结果，但它改变了对结果的解释，也指出了几个具体的改进方向。读完整个分支后，你应该能自己判断它站不站得住。</p>
+    </div>
+    <aside class="aside"><p>可辨识性分析是本讲义的推导，不是论文的内容。凡是讲义自己的推导或推测，都会明确标出。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>这一分支怎么读</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>讲次</th><th>内容</th><th>读法</th></tr></thead>
+        <tbody>
+          <tr><td>1–2</td><td>AFM：单步的非唯一性与 OT 选择；多步、引导、深度、实验</td><td>精读，后面两篇都建立在它上面</td></tr>
+          <tr><td>3–4</td><td>CAFM：度量论证、JVP 判别器的构造；论文附录里的理论</td><td>精读，逐条区分"严格的"和"启发式的"</td></tr>
+          <tr><td>5</td><td>可辨识性：判别器到底约束了什么（讲义推导 + 交互实验）</td><td>本分支的核心，建议对着实验推一遍</td></tr>
+          <tr><td>6</td><td>CAFM 的实验与读数</td><td>看哪些结论被数据支持，哪些没有</td></tr>
+          <tr><td>7–8</td><td>CAMF：方法与论证；实验审查</td><td>批判性阅读，以审稿人的视角</td></tr>
+          <tr><td>9</td><td>总结：三篇对照、问题总表、研究方向、自测题</td><td>复习与选题</td></tr>
+        </tbody>
+      </table></div>
+      <p>文中的标注约定：<b>论文原话</b>会注明出处（节号、式号、表号）；<b>讲义推导</b>给出完整步骤；<b>讲义推测</b>会写明"推测"，并给出检验方法。</p>
+    </div>
+    <aside class="aside"><p>论文原文：AFM <a href="https://arxiv.org/abs/2511.22475" target="_blank" rel="noopener">2511.22475</a>，CAFM <a href="https://arxiv.org/abs/2604.11521" target="_blank" rel="noopener">2604.11521</a>，CAMF <a href="https://arxiv.org/abs/2608.19540" target="_blank" rel="noopener">2608.19540</a>。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>AFM → CAFM 是同一团队的延续（离散时间 → 连续时间）；CAMF 是另一团队把它改造到 MeanFlow 的区间跳跃上，并加上领域迁移。</span></li>
+      <li><span>三篇共用线性路径；"用条件速度代替边缘速度"只在目标关于条件量线性时成立，这是要反复检查的地方。</span></li>
+      <li><span>贯穿全分支的问题是可辨识性：判别器到底确定了速度场、flow map，还是只确定了分布层面的量。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

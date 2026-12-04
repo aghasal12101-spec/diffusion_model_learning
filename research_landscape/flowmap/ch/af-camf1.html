@@ -1,0 +1,154 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">对抗 flow 深读 · 第 7 讲 · CAMF（一）· 在投</p>
+    <h1>给区间跳跃打分：<em>CAMF 的方法与论证</em></h1>
+    <p class="lede">CAMF 想同时解决两件事：把任意参数化的预训练模型迁移到小数据的新领域，并且变成少步的 MeanFlow；再用一个对抗阶段把少步质量提上去。它的对抗准则把 CAFM 的方向导数沿一次跳跃求平均，用势能差除以区间长度，不需要 JVP。这一讲按审稿人的方式读：先把方法讲清楚，再逐条检查它的论证，看哪些成立、哪些推不出来。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2608.19540" target="_blank" rel="noopener">2608.19540</a>（v4）</b></span><span>对应原文 <b>§3、附录 A、B.2、算法 1–5</b></span></div>
+    <div class="tagrow"><span>MeanFlow-Transfer</span><span>速度映射</span><span>区间势能差</span><span>批判性阅读</span></div>
+  </div>
+  <aside class="aside"><p>原文记号：从 \(z_t\) 跳到 \(z_r\)，\(r\lt t\)，\(\Delta=t-r\)；跳跃终点 \(\hat z_r=z_t-\Delta\,u_\theta(z_t,r,t)\)。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>定位：两个模块，要分开评价</h2>
+      <p>任务设定是：拿 ImageNet 上预训练的生成器（DiT 预测 \(\varepsilon\)、SiT 预测 \(v\)、JiT 预测 \(x\)、iMF 预测 \(u\)），在一个小的目标数据集上得到一个少步生成器。框架分两步：</p>
+      <ul class="plain">
+        <li><b>MF-T（MeanFlow-Transfer）</b>：把四种参数化统一换算成瞬时速度，再加一个时间输入，在目标数据上用 iMF 目标微调成 MeanFlow 模型。</li>
+        <li><b>CAMF（Continuous Adversarial MeanFlow）</b>：从 MF-T 的结果出发做对抗后训练。</li>
+      </ul>
+      <p>论文的标题和贡献都把两者放在一起，但它们解决的是不同问题，评价时要分开：MF-T 是一个工程上的迁移方案；CAMF 是一个对抗准则，和 AFM、CAFM 直接竞争。本讲以 CAMF 为主，MF-T 简要交代。</p>
+    </div>
+    <aside class="aside"><p>CAMF 作者团队此前做过领域迁移加加速的工作（Uni-DAD、DogFit），这篇延续了那条线。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>MF-T：统一参数化，再微调成 MeanFlow</h2>
+      <p>MeanFlow 学区间平均速度，并用 MeanFlow 恒等式把它和瞬时速度联系起来：</p>
+      <div class="display">$$u(z_t,r,t)=\frac{1}{t-r}\int_r^tv(z_\tau)\,\mathrm d\tau,\qquad u(z_t)=v(z_t)-(t-r)\,\frac{\mathrm d}{\mathrm dt}u(z_t). \tag{1}$$</div>
+      <p>iMF 把它写成对 \(u\)-预测器的回归：复合速度 \(V_\theta=u_\theta+(t-r)\,\mathrm{sg}(\mathrm{JVP})\) 回归带引导的目标 \(v_g^\ast=v^\ast+(1-\tfrac1w)(v_\theta(z_t,c)-v_\theta(z_t,\varnothing))\)。</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>源模型</th><th>预测量</th><th>换算成线性路径上的瞬时速度（表 1）</th></tr></thead>
+        <tbody>
+          <tr><td>JiT</td><td>\(x\)</td><td>\((z_t-x_\phi)/t\)</td></tr>
+          <tr><td>DiT（DDPM 日程）</td><td>\(\varepsilon\)</td><td>按 DDPM 日程把 \(\varepsilon\)-预测换成该日程的速度</td></tr>
+          <tr><td>SiT</td><td>\(v\)</td><td>\(v_\phi\)</td></tr>
+          <tr><td>iMF</td><td>\(u\)</td><td>\(u_\phi(z_t,t,t)\)</td></tr>
+        </tbody>
+      </table></div>
+      <p>作者把这个换算叫"速度映射"，包在目标 MeanFlow 模型的输出上；对单时间的源模型，沿用 Decoupled MeanFlow 的做法再加一个时间输入。他们对比了另一种做法"日程对齐"（Diff2Flow：把 DDPM 路径重新参数化到线性路径），发现后者在领域迁移、低 NFE 时微调不稳定，并推测原因是 MeanFlow 恒等式中 JVP 的脆弱性。这个推测没有进一步验证。</p>
+    </div>
+    <aside class="aside"><p>MF-T 训练用的是 iMF 目标（算法 5），损失里同时回归复合速度 \(V\) 和瞬时速度头 \(v\)，都带自适应权重和梯度裁剪。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>CAMF 准则：把方向导数沿跳跃平均</h2>
+      <p>CAMF 的出发点是一个对比（原文图 3）：AFM 比较端点，跳跃缩短时信号消失；CAFM 给瞬时速度打分，而少步采样器根本不走瞬时速度。MeanFlow 预测的是区间平均速度，需要一个对任意区间长度都有效的准则。</p>
+      <p>做法是把 CAFM 的瞬时分数沿这次跳跃的直线路径 \(\hat z_s=z_t-(t-s)u_\theta\) 求平均。由微积分基本定理，只需要两次判别器求值（原文式 5–6）：</p>
+      <div class="display">$$\hat z_r=z_t-\Delta\,u_\theta(z_t,r,t), \tag{5}$$</div>
+      <div class="display result">$$\mathcal A^{\text{fake}}=\frac1\Delta\int_r^t\mathrm{JVP}_{\hat z_s,s}(D_\psi;u_\theta,1)\,\mathrm ds=\frac{D_\psi(z_t,t)-D_\psi(\hat z_r,r)}{\Delta},\qquad \mathcal A^{\text{real}}=\frac{D_\psi(z_t,t)-D_\psi(z_r,r)}{\Delta}. \tag{6}$$</div>
+      <p>真端点 \(z_r=(1-r)x+r\varepsilon\) 是<b>同一对</b> \((x,\varepsilon)\) 在时刻 \(r\) 的插值点。为避免除以很小的数，区间长度至少取 \(10^{-3}\)。博弈仍用 LS 形式（原文式 7–8）：</p>
+      <div class="display">$$\mathcal L^G=\mathbb E\big[(\mathcal A^{\text{fake}}-1)^2\big], \tag{7}$$</div>
+      <div class="display">$$\mathcal L^D=\mathbb E\big[(\mathcal A^{\text{real}}-1)^2+(\mathcal A^{\text{fake}}+1)^2\big]+\lambda_{\text{cp}}\,\mathbb E\big[D(z_t)^2+D(z_r)^2+D(\hat z_r)^2\big]. \tag{8}$$</div>
+      <p>居中惩罚扩展到三个求值点（附录 A.5 的消融显示这种写法平均最好）。判别器和生成器共享一个采样的 CFG 尺度 \(w\)，所以准则是"引导感知"的；采样时与 MeanFlow 相同，判别器只在训练中使用。</p>
+    </div>
+    <aside class="aside"><p>和 CAFM 第 4 讲式 (2) 对照：CAMF 就是把"沿轨迹积分 JVP = 势能差"倒过来用。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>两个命题：证明了什么，没证明什么</h2>
+      <div class="thm">
+        <div class="thm-label">命题 1 <i>（原文）</i></div>
+        <p>判别器可微时，\(r\to t\) 有 \(\mathcal A^{\text{real}}\to\mathrm{JVP}(D;v^\ast,1)\)、\(\mathcal A^{\text{fake}}\to\mathrm{JVP}(D;v_\theta,1)\)，即退化为 CAFM 的分数。</p>
+      </div>
+      <p>证明就是一阶 Taylor 展开（附录 A.2）。它说明 CAMF 在短区间上和 CAFM 一致，仅此而已。</p>
+      <div class="thm">
+        <div class="thm-label">命题 2 <i>（原文）</i></div>
+        <p>若判别器在空间上 \(L_z\)-Lipschitz、在时间上 \(L_t\)-Lipschitz，则对任意区间长度 \(|\mathcal A^{\text{fake}}|\le L_t+L_z\|u_\theta\|\)，生成器梯度 \(2\,\mathbb E\big[(\mathcal A^{\text{fake}}-1)\nabla_zD(\hat z_r,r)^\top\partial_\theta u_\theta\big]\) 中没有 \(1/\Delta\) 因子。</p>
+      </div>
+      <p>由式 (5)，\(\partial_\theta\hat z_r=-\Delta\,\partial_\theta u_\theta\)，这个 \(\Delta\) 恰好抵消了分母，所以梯度不会因为区间短而爆炸。这是一个关于<b>数值条件</b>的结论，有用但很有限：</p>
+      <ul class="plain">
+        <li><b>Lipschitz 假设没有任何机制保证。</b>CAMF 和 CAFM 一样去掉了梯度惩罚，判别器的 Lipschitz 常数在训练中不受控制，所以"任意区间都良态"是有条件的。</li>
+        <li><b>两个命题都没有讨论不动点。</b>它们没有回答：对抗项的最优解是什么？它是否唯一？是否就是真正的 flow map？第 5 讲的定理 2 回答了这一点：不动点是"推前分布正确"的所有映射，不唯一。</li>
+      </ul>
+    </div>
+    <aside class="aside"><p>与 CAFM 第 4 讲第 4 节相同的问题：论证"梯度不为零"时，都默认判别器在生成器出错的方向上有非零斜率。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">5</span>算法实际做了什么</h2>
+      <pre class="algo"># 原文算法 3（生成器更新），节选
+u = u_theta(z_t, r, t, w, c)
+zhat_r = z_t - delta * u
+a_fake = (D(z_t, t, w, c) - D(zhat_r, r, w, c)) / delta
+L_G = lambda_adv * mean((a_fake - 1) ** 2)      # 只有对抗项</pre>
+      <ul class="plain">
+        <li><b>后训练阶段只有对抗项。</b>算法 3 的生成器损失里没有 MeanFlow / iMF 损失，表 7 中 \(\lambda_{\text{ot}}=0\)。也就是说，在对抗阶段，没有任何东西把 \(u_\theta\) 和"区间平均速度"这个含义绑在一起。</li>
+        <li><b>批大小是 2。</b>表 7 中 CAMF 阶段所有模型族的有效批大小都是 2，生成器更新 3 万步，每次生成器更新对应 4 次判别器更新，另有 5 千步判别器热身。MF-T 阶段的批大小是 32。</li>
+        <li>学习率 1e-5（JiT 为 1e-6），EMA 0.9999，\(\lambda_{\text{adv}}=1\)，\(\lambda_{\text{cp}}=10^{-3}\)。</li>
+      </ul>
+      <p>结合第 5 讲的定理 2：对抗项只约束每个区间的推前分布，而这一阶段没有其他损失，所以等价类里的方向完全没有约束。对抗阶段的结果能保持 MeanFlow 结构，靠的只是 MF-T 给出的初始化，加上很小的学习率和有限的步数。</p>
+    </div>
+    <aside class="aside"><p>批大小 2 对 GAN 训练来说非常小，梯度估计的方差很大。论文没有讨论这个选择，推测是显存限制（判别器与 XL 级生成器同时在显存里）。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">6</span>附录 A.4 的论证为什么不够</h2>
+      <p>CAMF 用条件路径上的 \(z_r\) 当真端点，并在附录 A.4 用一句话辩护：这和 flow matching 用条件速度回归边缘速度一样。但 flow matching（以及 CAFM 的 JVP 分数）之所以能这样做，是因为目标<b>关于条件量是线性的</b>（第 4 讲第 2 节）。CAMF 的分数是 \(D(z_t-\Delta\bar v)\) 的函数，关于条件速度 \(\bar v\) 是<b>非线性</b>的，期望穿不过去：</p>
+      <div class="derive">
+        <div class="eq">$$\mathbb E\big[D(z_t-\Delta\bar v,r)\mid z_t\big]=D\big(z_t-\Delta v_t,r\big)+\tfrac{\Delta^2}2\,\mathrm{tr}\big(\nabla^2D\,\Sigma_t\big)+\dots$$</div>
+        <div class="why">二阶 Taylor；第一项是"用边缘速度走一步 Euler"，不是 flow map 端点；第二项随 \(\Delta^2\) 增长</div>
+      </div>
+      <p>所以给定 \(z_t\)，CAMF 的"真端点"是一团云：均值是 Euler 端点 \(z_t-\Delta v_t(z_t)\)，离散程度约为 \(\Delta\sqrt{\mathrm{tr}\,\Sigma_t}\)。它既不是 flow map 端点，也不是一个点。</p>
+      <figure class="lab" data-lab="condspread" data-t="0.8" data-d="0.4">
+        <figcaption>六峰混合高斯上，固定一个 \(z_t\)，画出 CAMF 的真端点（同一对 \((x,\varepsilon)\) 在 \(r\) 的插值，\(x\) 取自后验）、Euler 端点和沿 ODE 的 flow map 端点。把 \(\Delta\) 拖大：云迅速散开，Δ 接近 \(t\) 时它就是整个后验的样本，配对信息几乎消失。云的中心是 Euler 端点，flow map 端点一般不在中心。</figcaption>
+      </figure>
+      <p>这会造成偏差吗？第 5 讲的定理 2 给了一个出乎意料的回答：<b>在不动点上不会</b>。LS 损失的一次项只依赖真假端点的边缘分布，条件路径端点的边缘恰好是 \(p_r\)，所以只要推前分布正确，最优判别器就是常数。云的形状只出现在二次项里，影响的是判别器的偏好和梯度的方差。</p>
+      <p>于是更准确的批评是：A.4 的理由是错的，但结论在不动点上碰巧成立；真正的代价是<b>长区间上训练信号的方差</b>。区间越长，判别器越难从一团散开的真端点里学到有用的方向，准则逐渐退化为"只比较两个边缘分布"的普通 GAN。<i>推测</i>：这和 CAMF 一步效果最弱（作者也承认）是一致的。</p>
+    </div>
+    <aside class="aside"><p>一个直接的改进：用预训练老师的 ODE 端点（或用多个后验样本做 Rao-Blackwell 化）替代条件路径端点，消除这团云。第 9 讲的研究方向 B。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">7</span>区间准则 = 端点准则 + 重新加权</h2>
+      <p>把 CAMF 和 AFM 的生成器梯度放在一起比较。AFM 的端点准则对生成器速度的梯度带一个 \(\Delta\) 因子（由式 5，\(\partial\hat z_r/\partial u=-\Delta\)），CAMF 除以 \(\Delta\) 后抵消（命题 2）：</p>
+      <div class="display">$$\text{AFM: }\ \nabla_u\propto\Delta\cdot\nabla D(\hat z_r),\qquad \text{CAMF: }\ \nabla_u\propto\nabla D(\hat z_r). \tag{9}$$</div>
+      <p>本讲义阶段 0 的二维实验直接测了这件事：对抗损失对 \(u\) 的梯度范数，在区间长度 0.01–0.05 时，端点准则只有 0.0018，0.5–1.0 时是 0.043，相差约 24 倍；区间准则从 0.92 到 1.27，基本持平。</p>
+      <p>结合定理 2（两者的不动点集合相同），可以得到一个清楚的判断：<b>CAMF 相对 AFM 的本质区别，是一种按区间长度的重新加权（相当于把端点准则传给生成器的梯度乘以 \(1/\Delta\)），加上 LS 损失和共享锚点带来的判别器几何</b>。"把方向导数沿跳跃平均"是一个漂亮的推导，但它最终落在这里。这一点决定了第 8 讲应该怎么看消融：要证明 CAMF 的设计有价值，就应该和"AFM + 同样的 \(1/\Delta\) 加权 + LS 损失"比较，而论文没有做这个对照。</p>
+    </div>
+    <aside class="aside"><p>阶段 0 的梯度诊断数据来自仓库 <code>experiments/fm_gan_toy</code> 的第一次 CPU 运行（<code>grad_vs_interval</code>）。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>CAMF = MF-T（统一参数化后微调成 MeanFlow）+ 对抗后训练；两者解决不同问题，要分开评价。</span></li>
+      <li><span>区间准则把 CAFM 的方向导数沿跳跃平均，得到势能差除以区间长度，不需要 JVP。命题 1 是 Taylor 展开，命题 2 是数值条件，且依赖一个没有被保证的 Lipschitz 假设；两者都没有讨论不动点。</span></li>
+      <li><span>对抗阶段只有对抗项，批大小为 2；不可辨识方向完全没有约束。</span></li>
+      <li><span>附录 A.4 的线性论证不适用于有限区间：真端点是一团随 Δ 散开的云。不动点上碰巧无偏，代价是长区间上的信号方差。</span></li>
+      <li><span>在可辨识的内容上，区间准则等于端点准则加按 Δ 的重新加权；缺少"AFM + 同样加权"的对照。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

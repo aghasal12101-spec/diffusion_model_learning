@@ -265,6 +265,7 @@ window.MathJax = {
 <script src="flowmap/lab_dist.js" charset="utf-8"></script>
 <script src="flowmap/lab_dmd.js" charset="utf-8"></script>
 <script src="flowmap/lab_more.js" charset="utf-8"></script>
+<script src="flowmap/lab_adv.js" charset="utf-8"></script>
 <script src="flowmap/chapters.js" charset="utf-8"></script>
 <script>
 (function () {
@@ -311,6 +312,13 @@ window.MathJax = {
       ["语言与离散数据", [["fmlm", "Flow Map Language Models"], ["didi", "DiDi-Instruct"], ["t3d", "T3D"], ["coupling", "Coupling Models"]]],
       ["奖励与条件", [["mfm", "Meta Flow Maps"], ["vfm", "Variational Flow Maps"], ["fmgrpo", "Flow-Map GRPO"]]],
       ["收束", [["ext-summary", "总结：少步生成的下一站"]]]
+    ]],
+    ["对抗 flow 深读", [
+      ["导论", [["af-intro", "一条线，三篇论文"]]],
+      ["AFM · ICML 2026", [["af-afm1", "AFM（一）：最优解不唯一"], ["af-afm2", "AFM（二）：多步、引导与实验"]]],
+      ["CAFM · ECCV 2026", [["af-cafm1", "CAFM（一）：势函数与 JVP 判别器"], ["af-cafm2", "CAFM（二）：论文自己的理论"], ["af-ident", "可辨识性：判别器约束了什么"], ["af-cafm3", "CAFM（三）：读实验"]]],
+      ["CAMF · 在投，批判性阅读", [["af-camf1", "CAMF（一）：方法与论证"], ["af-camf2", "CAMF（二）：审查实验"]]],
+      ["收束", [["af-summary", "总结：对照、问题与方向"]]]
     ]]
   ];
   const FLAT = [];

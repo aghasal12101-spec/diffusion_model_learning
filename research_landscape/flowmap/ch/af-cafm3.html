@@ -1,0 +1,152 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">对抗 flow 深读 · 第 6 讲 · CAFM（三）· ECCV 2026</p>
+    <h1>读 CAFM 的实验：<em>哪些被数据支持</em></h1>
+    <p class="lede">CAFM 的实验很干净：同一个预训练模型、只训 10 个 epoch、有继续用 FM 训练的对照组。无引导 FID 几乎减半，这一点证据扎实。但细读附录的完整表格，也能看到超参数窗口极窄、增益随引导强度消失、评估只在多步下进行等问题。这一讲逐张读表，并把"观察 → 可能的解释 → 如何检验"列出来。</p>
+    <div class="byline"><span>对应原文 <b>§4、附录 0.A、0.B、表 1–17</b></span><span>SiT 无引导 <b>8.26 → 3.63</b></span></div>
+    <div class="tagrow"><span>ImageNet 256</span><span>后训练</span><span>精确率与召回率</span><span>消融</span></div>
+  </div>
+  <aside class="aside"><p>评估设置：SiT 用 Euler–Maruyama SDE 采样 250 步，JiT 用 Heun ODE 采样 50 步，都沿用原模型的官方评估代码。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>实验设置</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>后训练设置（表 14）</th><th>SiT-XL/2（潜空间）</th><th>JiT-H/16（像素空间）</th></tr></thead>
+        <tbody>
+          <tr><td>起点</td><td>官方 1400 epoch 检查点</td><td>官方 600 epoch 检查点</td></tr>
+          <tr><td>学习率（G、D）</td><td colspan="2">1e-5，Adam \(\beta=(0,0.95)\)，无权重衰减</td></tr>
+          <tr><td>批大小</td><td>256</td><td>1024</td></tr>
+          <tr><td>总 epoch / 判别器热身</td><td>10 / 2</td><td>10 / 4</td></tr>
+          <tr><td>每次 G 更新的 D 更新次数 \(N\)</td><td colspan="2">16</td></tr>
+          <tr><td>\(\lambda_{\text{ot}}\) / EMA</td><td colspan="2">0 / 0.99</td></tr>
+          <tr><td>判别器结构</td><td>与 G 相同，LayerNorm 换 RMSNorm，加 [CLS]</td><td>与 G 相同（本来就用 RMSNorm）</td></tr>
+        </tbody>
+      </table></div>
+      <p>epoch 按生成器和判别器一共看过的图片数计算。JiT 预测的是干净图像 \(x\)，送进判别器前先换算成速度。</p>
+    </div>
+    <aside class="aside"><p>判别器和生成器一样大（SiT 约 675M 参数），每步更新 16 次。这是成本的主要来源（第 3 讲：每 epoch 墙钟约为 FM 的 4.8 倍）。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>主结果：无引导时增益最大</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>SiT-XL/2（表 7）</th><th>CFG</th><th>FID ↓</th><th>IS ↑</th><th>sFID ↓</th><th>精确率</th><th>召回率</th></tr></thead>
+        <tbody>
+          <tr><td>SiT</td><td>无</td><td>8.26</td><td>131.65</td><td>6.32</td><td>0.68</td><td>0.67</td></tr>
+          <tr><td>SiT + FM 继续 10 epoch</td><td>无</td><td>8.64</td><td>131.91</td><td>6.36</td><td>0.68</td><td>0.67</td></tr>
+          <tr><td><b>SiT + CAFM</b></td><td>无</td><td><b>3.63</b></td><td>178.08</td><td>4.72</td><td>0.71</td><td>0.69</td></tr>
+          <tr><td>SiT</td><td>1.5（最佳）</td><td>2.06</td><td>277.50</td><td>4.49</td><td>0.83</td><td>0.59</td></tr>
+          <tr><td><b>SiT + CAFM</b></td><td>1.3（最佳）</td><td><b>1.53</b></td><td>263.52</td><td>4.59</td><td>0.78</td><td>0.64</td></tr>
+          <tr><td>SiT + CAFM</td><td>1.5</td><td>1.97</td><td>301.91</td><td>5.03</td><td>0.81</td><td>0.62</td></tr>
+          <tr><td>SiT + CAFM</td><td>1.6</td><td>2.37</td><td>316.78</td><td>5.35</td><td>0.81</td><td>0.60</td></tr>
+        </tbody>
+      </table></div>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>JiT-H/16（表 13）</th><th>CFG</th><th>FID ↓</th><th>精确率</th><th>召回率</th></tr></thead>
+        <tbody>
+          <tr><td>JiT</td><td>无</td><td>7.17</td><td>0.68</td><td>0.67</td></tr>
+          <tr><td>JiT + FM 继续 10 epoch</td><td>无</td><td>9.30</td><td>0.67</td><td>0.66</td></tr>
+          <tr><td><b>JiT + CAFM</b></td><td>无</td><td><b>3.57</b></td><td>0.74</td><td>0.65</td></tr>
+          <tr><td>JiT</td><td>2.2（最佳）</td><td>1.86</td><td>0.78</td><td>0.64</td></tr>
+          <tr><td><b>JiT + CAFM</b></td><td>1.8（最佳）</td><td><b>1.80</b></td><td>0.79</td><td>0.63</td></tr>
+          <tr><td>JiT + CAFM</td><td>2.2</td><td>1.88</td><td>0.80</td><td>0.62</td></tr>
+        </tbody>
+      </table></div>
+      <h3>这组数据说明了什么</h3>
+      <ul class="plain">
+        <li><b>收益来自目标，而不是多训了 10 个 epoch。</b>SiT 的对照组（继续用 FM 训）FID 从 8.26 变成 8.64，没有提升。这是论文最扎实的证据。</li>
+        <li><b>无引导时精确率和召回率同时上升</b>（SiT：0.68→0.71、0.67→0.69）。也就是说，FID 的改善不只是"变得更保守、丢掉模式"，这一点值得肯定。</li>
+        <li><b>最佳 CFG 变小</b>（SiT 1.5→1.3，JiT 2.2→1.8），说明后训练后的模型本身更接近目标分布，需要的引导更少。</li>
+      </ul>
+    </div>
+    <aside class="aside">
+      <p>与 SOTA 的位置（表 3–4）：SD-VAE 潜空间、不用 DINOv2 的方法中，CAFM 无引导 3.63、有引导 1.53 都是最好的；但用 DINOv2 的 REPA（1.42）和 DDT（1.26）有引导时更好。像素空间里 JiT-H/16+CAFM 的 1.80 和 JiT-G/16（2B，1.82）相当。</p>
+    </div>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>消融：一个很窄的窗口</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>SiT-XL/2，无引导 FID（表 8–12）</th><th>设置</th><th>FID</th></tr></thead>
+        <tbody>
+          <tr><td rowspan="3">每次 G 更新的 D 更新次数 \(N\)</td><td>8</td><td>294.91（发散）</td></tr>
+          <tr><td>16</td><td>3.63</td></tr>
+          <tr><td>32</td><td>3.68</td></tr>
+          <tr><td rowspan="2">学习率</td><td>1e-5</td><td>3.63</td></tr>
+          <tr><td>5e-5</td><td>283.96（发散）</td></tr>
+          <tr><td rowspan="2">\(\lambda_{\text{ot}}\)</td><td>0</td><td>3.63</td></tr>
+          <tr><td>0.01</td><td>4.50</td></tr>
+          <tr><td rowspan="2">epoch</td><td>10</td><td>3.63</td></tr>
+          <tr><td>20</td><td>3.64</td></tr>
+          <tr><td rowspan="3">对抗损失形式</td><td>非饱和</td><td>3.54</td></tr>
+          <tr><td>hinge</td><td>4.00</td></tr>
+          <tr><td>最小二乘</td><td>3.63</td></tr>
+        </tbody>
+      </table></div>
+      <p>两个"发散"值得重视：\(N\) 从 16 减到 8、或学习率从 1e-5 提到 5e-5，训练就崩溃。也就是说，方法只在"判别器始终接近最优、生成器走得很慢"的区域里工作。另一方面，训练到 10 个 epoch 就饱和了，再训 10 个毫无变化。论文没有画训练曲线，所以看不到它是如何饱和、以及长时间训练会不会变差。</p>
+      <p>损失形式的消融说明 LS 不是关键：非饱和损失无引导时甚至更好（3.54）。理论上 LS 的选择对第 5 讲的定理有影响（定理用的是 LS），但可辨识性的结论对相对论损失同样成立。</p>
+    </div>
+    <aside class="aside"><p>第 5 讲的推测：不可辨识方向上没有回复力，所以需要小学习率、强判别器来避免漂移。这只是一种可能的解释，可以用"记录留出集 FM 损失随训练的变化"来检验。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>文生图与从头训练</h2>
+      <p><b>文生图</b>（附录 0.B）：Z-Image（6B 单流 DiT，未蒸馏的检查点），判别器在最后一层视觉特征上加交叉注意力输出 logit（沿用 APT）。Z-Image 的原始 SFT 数据拿不到，作者用开源的自然图像数据：先 FM 训 1 万步适应新数据，再分成 CAFM 2 万步和 FM 继续 2 万步两组对比。</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>GenEval Overall（表 16）</th><th>无 PE 无 CFG</th><th>PE 无 CFG</th><th>PE + CFG</th></tr></thead>
+        <tbody>
+          <tr><td>Z-Image 原模型（不同数据，仅参考）</td><td>0.39</td><td>0.68</td><td>0.82</td></tr>
+          <tr><td>+ FM</td><td>0.33</td><td>0.60</td><td>0.81</td></tr>
+          <tr><td>+ CAFM</td><td>0.44</td><td>0.71</td><td>0.85</td></tr>
+        </tbody>
+      </table></div>
+      <p>CAFM 相对 FM 对照组在三种设置下都更好。但两组都是在一个与原训练数据不同的数据集上微调的，FM 组本身比原模型差。作者也承认在 DPG-Bench 上 CAFM 不如原模型，并把原因归于数据不同。</p>
+      <p><b>从头训练</b>（§4.3，SiT-B/2）：可以训，但同样 epoch 下收敛比 FM 慢；\(\lambda_{\text{ot}}\) 需要随训练减小，\(N\) 需要随训练增大。这支持作者"定位为后训练"的选择。</p>
+    </div>
+    <aside class="aside"><p>文生图实验的 GenEval 用了 Prompt Expansion（PE）。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">5</span>疑点清单</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>观察</th><th>可能的解释</th><th>如何检验</th></tr></thead>
+        <tbody>
+          <tr><td>CFG 越大增益越小；SiT 的 sFID 在 CFG ≥ 1.4 后比原模型差；JiT 最佳 FID 只从 1.86 到 1.80</td><td>（作者）后训练模型本身更好，所以需要的引导更少；（讲义推测）条件、无条件两个分支各自在等价类里漂移，\(v_c-v_u\) 不再是纯 score 差</td><td>比较后训练前后 \(v_c-v_u\) 与真实分类器梯度的对齐程度；或联合训练两个分支</td></tr>
+          <tr><td>超参数窗口极窄（\(N=8\)、学习率 5e-5 都发散），10 epoch 后饱和</td><td>判别器离最优一远，信号就失效；（讲义推测）不可辨识方向缺少回复力</td><td>画训练曲线；记录留出集 FM 损失、同噪声 ODE 终点的漂移</td></tr>
+          <tr><td>只在 250 步 SDE / 50 步 Heun 下评估</td><td>方法本来就面向多步</td><td>报告 FID 随步数（4、8、16…）的曲线；CAMF 的实验显示 CAFM 在 4 步时崩溃</td></tr>
+          <tr><td>JiT 的 FM 对照组从 7.17 变差到 9.30</td><td>作者说"尽力复现仍做不到"</td><td>JiT 上的因果结论只能和官方检查点比较，证据弱于 SiT</td></tr>
+          <tr><td>无种子、无误差条</td><td>大规模实验成本高</td><td>至少对主结果多评估几次采样种子</td></tr>
+          <tr><td>"判别器是更好的流形度量"</td><td>没有受控检验</td><td>第 4 讲的局部推导给出候选形式 \(\Sigma_t^{-1}\)，可在二维上验证</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <aside class="aside"><p>这一清单里，第一、二行和第 5 讲的理论推测直接相关，是最值得做的检验实验。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>最扎实的证据：同一检查点后训练 10 epoch，无引导 FID 8.26→3.63，FM 对照组没有提升；精确率和召回率同时上升。</span></li>
+      <li><span>局限：超参数窗口极窄、10 epoch 饱和、增益随 CFG 增大而消失、只在多步下评估、JiT 对照组未复现、无误差条。</span></li>
+      <li><span>"判别器是更好的度量"与"收敛到真实流"两个解释都缺少直接检验；第 4、5 讲的推导给出了可以检验的替代解释。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

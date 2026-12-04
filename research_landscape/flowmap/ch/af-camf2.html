@@ -1,0 +1,158 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">对抗 flow 深读 · 第 8 讲 · CAMF（二）· 在投</p>
+    <h1>以审稿人的视角：<em>审查 CAMF 的实验</em></h1>
+    <p class="lede">CAMF 的实验覆盖了四种源模型、五个目标数据集、从 1 到 250 的步数，看起来很全面。但仔细看评估协议，有几个会直接影响结论的问题：FID 的参考集就是训练集，检查点按同一个 FID 挑选，没有种子和误差条，没有算力对齐的对照，核心组件的消融只在两个数据集上做。这一讲先读数据，再列问题清单，最后写出"要让我信服还需要补哪些实验"。</p>
+    <div class="byline"><span>对应原文 <b>§4、附录 B、C，表 2–15</b></span><span>iMF 4 步平均 FID <b>MF-T 13.13 → +CAMF 7.88</b></span></div>
+    <div class="tagrow"><span>领域迁移</span><span>评估协议</span><span>记忆化风险</span><span>消融审查</span></div>
+  </div>
+  <aside class="aside"><p>数据集（表 6）：ArtBench-10（6 万张）、Caltech-101（8677）、CUB-200（11796）、Food-101（10.1 万）、Stanford Cars（16139），分辨率 256。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>评估协议</h2>
+      <ul class="plain">
+        <li><b>指标</b>：FID 和 FDD（DINOv2 特征上的 Fréchet 距离），用 1 万张生成样本对比"完整的目标数据集"。</li>
+        <li><b>参考集就是训练集</b>（附录 B.1 原话："所有图像都用于训练，也用作 FID/FDD 的参考集"）。</li>
+        <li><b>检查点选择</b>：在固定训练预算内，少步模型选"4 步 FID 最低"的检查点，多步模型选 64 步 FID 最低的（附录 C.5）。附录 C.5 另给出了最终检查点的结果（表 14）作为敏感性检查。</li>
+        <li><b>没有种子，没有误差条。</b></li>
+      </ul>
+      <p>这几条放在一起要特别小心：数据集小（Caltech、CUB 只有一万张左右），对抗训练会直接把生成样本往训练图像上推，而指标恰恰是"离训练集有多近"。论文没有做最近邻检查，也没有留出集上的 FID。</p>
+    </div>
+    <aside class="aside"><p>相比之下，CAFM 在 ImageNet 上评估，训练集有 128 万张，记忆化的风险小得多。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>主结果（表 2，五个数据集平均）</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>源模型</th><th>方法</th><th>NFE</th><th>FID 平均</th><th>FDD 平均</th></tr></thead>
+        <tbody>
+          <tr><td rowspan="5">iMF-XL/2</td><td>MF-T（即在 iMF 上微调）</td><td>4</td><td>13.13</td><td>359.38</td></tr>
+          <tr><td>MF-T + AFM</td><td>4</td><td>9.01</td><td>213.48</td></tr>
+          <tr><td>MF-T + CAFM</td><td>4</td><td>77.53</td><td>885.35</td></tr>
+          <tr><td><b>MF-T + CAMF</b></td><td>4</td><td><b>7.88</b></td><td><b>190.08</b></td></tr>
+          <tr><td>CAMF 直接用于 iMF（无 MF-T）</td><td>4</td><td>17.27</td><td>420.90</td></tr>
+          <tr><td rowspan="5">SiT-XL/2</td><td>FT（多步老师）</td><td>250×2</td><td>10.47</td><td>249.09</td></tr>
+          <tr><td>MF-T</td><td>4</td><td>11.96</td><td>313.01</td></tr>
+          <tr><td><b>MF-T + AFM</b></td><td>4</td><td><b>9.63</b></td><td>240.89</td></tr>
+          <tr><td>MF-T + CAFM</td><td>4</td><td>77.26</td><td>864.00</td></tr>
+          <tr><td>MF-T + CAMF</td><td>4</td><td>10.30</td><td>241.19</td></tr>
+          <tr><td rowspan="2">DiT-XL/2</td><td>MF-T</td><td>8</td><td>23.44</td><td>379.68</td></tr>
+          <tr><td>MF-T + CAMF</td><td>8</td><td>11.17</td><td>211.72</td></tr>
+          <tr><td rowspan="2">JiT-H/16</td><td>MF-T</td><td>4</td><td>29.14</td><td>615.81</td></tr>
+          <tr><td>MF-T + CAMF</td><td>4</td><td>22.11</td><td>473.86</td></tr>
+        </tbody>
+      </table></div>
+      <h3>读法</h3>
+      <ul class="plain">
+        <li><b>MF-T 是必需的。</b>直接把 CAMF 用在 iMF 上（17.27）比只做 MF-T（13.13）还差。对抗阶段本身不能完成领域迁移，这和第 5 讲的结论一致：纯对抗项只匹配分布，没有回归项帮它适应新数据的结构。</li>
+        <li><b>CAMF 不总是比 AFM 好。</b>SiT 在 4 步时，MF-T + AFM 的 FID（9.63）优于 CAMF（10.30），FDD 基本持平（240.89 对 241.19）。iMF 上 CAMF 领先（7.88 对 9.01）。两者的差距远小于它们和 MF-T 的差距。</li>
+        <li><b>CAFM 基线不公平。</b>CAFM 只训练 MeanFlow 模型的对角项 \(u(z,t,t)\)，再加上对抗阶段没有 MeanFlow 损失，非对角项完全不受约束，少步时崩溃（FID 约 77）是可以预见的。把它当作"瞬时准则不适合少步"的证据，说服力有限；CAFM 本来就不是为少步设计的。</li>
+        <li>论文强调 SiT、DiT 的少步模型超过了自己的多步微调老师（例如 SiT：FT 250×2 步 10.47 vs MF-T + CAMF 4 步 10.30）。差距很小，又没有误差条。</li>
+      </ul>
+    </div>
+    <aside class="aside"><p>AFM、CAFM 作为独立方法只在 iMF 上测试，因为只有 iMF 本来就是 MeanFlow 模型。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>一步、消融与多样性</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>1 步（表 10）</th><th>iMF：FID 平均</th><th>SiT：FID 平均</th></tr></thead>
+        <tbody>
+          <tr><td>MF-T</td><td>17.10</td><td>25.02</td></tr>
+          <tr><td>MF-T + AFM</td><td>17.42</td><td>33.58</td></tr>
+          <tr><td>MF-T + CAFM</td><td>323.64</td><td>331.57</td></tr>
+          <tr><td><b>MF-T + CAMF</b></td><td><b>13.79</b></td><td><b>19.65</b></td></tr>
+          <tr><td>CAMF 直接用于 iMF</td><td>49.64</td><td>—</td></tr>
+        </tbody>
+      </table></div>
+      <p>一步时 CAMF 相对 MF-T 改善约 20%，是唯一一个同时改善 FID 和 FDD 的准则；但 DiT 和 JiT 的一步生成"看起来是噪声"，作者把一步质量列为未来工作。注意这些一步数字来自按 4 步 FID 选出的检查点。</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>组件消融（表 3，iMF，4 步）</th><th>锚点 \(D(z_t,t)\)</th><th>\(1/\Delta\)</th><th>CUB</th><th>Cars</th><th>平均</th></tr></thead>
+        <tbody>
+          <tr><td>完整 CAMF</td><td>✓</td><td>✓</td><td>2.88</td><td>3.07</td><td>2.98</td></tr>
+          <tr><td>去掉锚点</td><td>✗</td><td>✓</td><td>2.81</td><td>3.86</td><td>3.34</td></tr>
+          <tr><td>去掉 \(1/\Delta\)</td><td>✓</td><td>✗</td><td>2.73</td><td>3.76</td><td>3.25</td></tr>
+          <tr><td>两者都去掉</td><td>✗</td><td>✗</td><td>3.06</td><td>4.02</td><td>3.54</td></tr>
+          <tr><td>区间上限 0.25</td><td>✓</td><td>✓</td><td>2.68</td><td>3.51</td><td>3.10</td></tr>
+          <tr><td>区间上限 0.001</td><td>✓</td><td>✓</td><td>5.22</td><td>7.31</td><td>6.27</td></tr>
+        </tbody>
+      </table></div>
+      <p>这张表是 CAMF"区间准则设计有效"的主要证据，但它很单薄：只有两个数据集、一个种子；在 CUB 上，去掉锚点或去掉 \(1/\Delta\) 反而<b>更好</b>（2.81、2.73 都低于 2.88），平均分的优势几乎全部来自 Cars。真正影响大的是训练区间的范围：只在极短区间上训练（上限 0.001）时 FID 翻倍，这和第 7 讲"区间准则本质上是按 Δ 加权"的判断一致：<b>在哪些区间上施加对抗信号</b>比怎么写分数更重要。</p>
+      <p><b>多样性</b>（表 12，4 步）：CAMF 提高了精确率、密度和覆盖率，召回率略降（Inception 特征平均 0.657→0.634，DINOv2 0.728→0.688）。作者认为覆盖率上升说明没有模式坍缩，这个判断合理，但召回率在两种特征空间里都下降了。</p>
+    </div>
+    <aside class="aside"><p>"两者都去掉"的变体相当于用 LS 损失比较 \(D(z_r)\) 与 \(D(\hat z_r)\) 的端点准则，和 AFM 很接近（差别是 LS 损失、条件路径真样本、没有梯度惩罚）。它的平均 FID 3.54 与完整 CAMF 的 2.98 相差 0.56，只有一个种子。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>最终检查点与 OT 正则</h2>
+      <p>表 14 用最终检查点重新报告（不按指标挑选），只覆盖 CUB 和 Cars。有一个容易忽略的细节：iMF 上 MF-T 的最终检查点在 Cars 上 4 步 FID 是 19.07，而表 2 中按 FID 挑选出来的是 9.69。也就是说，基线本身在训练后期明显变差，结论对"选哪个检查点"很敏感。CAMF 的最终检查点（CUB 3.25、Cars 3.31）与挑选的（2.88、3.07）比较接近。SiT 上 CAFM 跑完全程会发散。</p>
+      <p>表 5 检验了 OT 正则：\(\lambda_{\text{ot}}=4\) 在所有数据集上都比 0 差（MF-T + CAMF 平均 11.61 对 10.56），所以论文全程用 0。结合第 5 讲：这一结果说明 \(\mathbb E\|u\|^2\) 这种"把速度往零压"的正则不合适，但不说明"不需要任何选择原则"。</p>
+    </div>
+    <aside class="aside"><p>算力（表 8，单张 H100）：iMF 上 MF-T 约 12.85 GPU 小时，CAMF 阶段约 12.88 GPU 小时；SiT 上分别约 3.32 和 6.99。对抗阶段的算力与 MF-T 相当甚至更多。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">5</span>问题清单（按严重程度）</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>严重程度</th><th>问题</th><th>为什么要紧</th></tr></thead>
+        <tbody>
+          <tr><td>高</td><td>FID 参考集 = 训练集，小数据，检查点按同一 FID 挑选，对抗阶段没有回归项</td><td>记忆训练图像会直接降低这个指标；没有最近邻检查和留出集 FID，无法排除</td></tr>
+          <tr><td>高</td><td>没有算力对齐的对照（MF-T 再训同样的步数或 GPU 小时）</td><td>对抗阶段用了和 MF-T 相当的算力，收益可能部分来自"多训"；CAFM 论文做了这个对照，CAMF 没有</td></tr>
+          <tr><td>高</td><td>理论叙述与可辨识性不符（第 5 讲）</td><td>"把端点推向真实端点"与"真端点无偏"的说法需要修正，区间准则与 AFM 的本质区别需要重新表述</td></tr>
+          <tr><td>中</td><td>核心消融只有 CUB、Cars 两个数据集、一个种子；CUB 上结论相反</td><td>"锚点和 1/Δ 都必要"的结论证据不足</td></tr>
+          <tr><td>中</td><td>缺少"AFM + 同样的 1/Δ 加权 + LS 损失"的对照</td><td>无法区分"区间准则的设计"和"重新加权"各自的贡献</td></tr>
+          <tr><td>中</td><td>CAFM 基线只训练对角项，少步必然崩溃</td><td>与 CAFM 的比较说服力有限</td></tr>
+          <tr><td>中</td><td>没有种子与误差条；不少差距在 0.1–1 FID 量级</td><td>例如 SiT 上与 AFM、与多步老师的比较</td></tr>
+          <tr><td>低</td><td>对抗阶段批大小 2</td><td>梯度方差大，复现可能困难；没有讨论</td></tr>
+          <tr><td>低</td><td>没有在 ImageNet 同域上评估（iMF 原本一步 FID 1.72）</td><td>无法和少步生成的主流结果对比</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <aside class="aside"><p>这些问题并不说明方法无效：MF-T + CAMF 在多数设置下确实比 MF-T 好，而且最终检查点上结论基本保持。问题在于证据的强度，以及对"为什么有效"的解释。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">6</span>要让我信服，还需要哪些实验</h2>
+      <ul class="plain">
+        <li><b>留出集评估与记忆化检查</b>：把每个目标数据集切出一部分不参与训练，在留出集上算 FID；报告生成样本到训练集最近邻的距离分布，和 MF-T 比较。</li>
+        <li><b>算力对齐的对照</b>：MF-T 继续训练相同的 GPU 小时。</li>
+        <li><b>重新加权的对照</b>：AFM 的端点准则加上同样的 1/Δ 加权和 LS 损失，与 CAMF 在相同设置下比较。</li>
+        <li><b>保留 MeanFlow 损失的变体</b>：对抗阶段加一个小权重的 iMF 损失，检验是否能改善一步质量和训练稳定性。</li>
+        <li><b>等价类漂移的诊断</b>：同一噪声在对抗阶段前后的输出距离；半群一致性误差 \(\|T_{s\to r}(T_{t\to s}(z))-T_{t\to r}(z)\|\)。</li>
+        <li><b>至少 3 个种子</b>，报告均值和标准差；消融扩展到全部五个数据集。</li>
+      </ul>
+    </div>
+    <aside class="aside"><p>第 4、5 项也是可以直接发展成研究贡献的实验，见第 9 讲。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>MF-T 是收益的主体；对抗阶段在多数设置下进一步改善，但直接用于源模型时反而变差，在 SiT 上不优于 AFM。</span></li>
+      <li><span>评估协议存在记忆化风险（训练集即参考集、小数据、按同一指标选检查点），且缺少算力对齐的对照、种子和误差条。</span></li>
+      <li><span>核心组件消融只有两个数据集，CUB 上结论相反；训练区间范围的影响远大于分数的写法，支持"区间准则本质是重新加权"的判断。</span></li>
+      <li><span>CAFM 基线只训练对角项，少步崩溃是可预期的，不能作为准则优劣的有力证据。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

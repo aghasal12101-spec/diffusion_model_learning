@@ -1,0 +1,126 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">对抗 flow 深读 · 第 4 讲 · CAFM（二）· ECCV 2026</p>
+    <h1>论文自己的理论：<em>为什么一定是 JVP</em></h1>
+    <p class="lede">CAFM 的理论都在附录 0.D 和 0.E：为什么不能直接把速度喂给判别器，JVP 的线性性带来了什么，为什么梯度不会消失。这一讲逐步推一遍，并标出哪些步骤是严格的、哪些只是逐点的直觉。最后补一个论文没有讨论的方差项，以及一个讲义自己的局部推导：在理想情况下，CAFM 的判别器大致对应"按后验精度加权"的 flow matching。</p>
+    <div class="byline"><span>对应原文 <b>附录 0.D（式 38–58）、0.E（式 59–67）</b></span></div>
+    <div class="tagrow"><span>线性性</span><span>条件速度</span><span>沿轨迹一致</span><span>梯度不消失</span></div>
+  </div>
+  <aside class="aside"><p>这一讲的最后两节是讲义的推导，不是论文内容。第 5 讲会给出第三个、也是最关键的推导：判别器在全局上看不见哪些误差。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>朴素写法的两个问题</h2>
+      <p>最直接的设计是让判别器同时吃位置和速度，\(D(x_t,t,v)\)，然后比较 \(D(x_t,t,v_t)\) 和 \(D(x_t,t,G(x_t,t))\)（原文式 38–40）。作者指出两个问题：</p>
+      <p><b>问题一：拿不到边缘速度。</b>训练时只有条件速度 \(\bar v_t\)。判别器是非线性的，期望穿不过去：</p>
+      <div class="display">$$\mathbb E\big[D(x_t,t,\bar v_t)\big]\ne D\big(x_t,t,\mathbb E[\bar v_t\mid x_t]\big). \tag{1}$$</div>
+      <p>于是"和条件速度匹配"不等于"和边缘速度匹配"。均衡时生成器需要表示出整个条件速度分布，但它在每个点只输出一个确定的速度，会被互相矛盾的条件目标来回拉扯。这个论证是严格的，而且和第 2 讲"判别器不能看源样本"是同一类：真样本在判别器输入上是一个分布，假样本是一个点。</p>
+      <p><b>问题二：支撑不重叠。</b>即使能拿到边缘速度，真目标在速度空间里也是一个点（狄拉克分布），判别器很容易把真假分开、饱和，给出很弱的梯度。这一条是启发式的。</p>
+    </div>
+    <aside class="aside"><p>把条件速度当真样本的做法，CAMF 在有限区间上又用了一次，并在附录 A.4 用"和 flow matching 一样"来辩护。第 7 讲会说明，那里恰好碰上了问题一。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>线性性：条件速度在期望里变成边缘速度</h2>
+      <p>JVP 关于切向量是线性的。这是 CAFM 设计的核心（原文式 48–51）：</p>
+      <div class="derive">
+        <div class="eq">$$\mathbb E\big[D_{\text{jvp}}(x_t,t,\bar v_t,1)-D_{\text{jvp}}(x_t,t,G,1)\big]=\mathbb E\Big[\tfrac{\partial D}{\partial x_t}\,(\bar v_t-G)\Big]$$</div>
+        <div class="why">\(\partial_t D\) 项在真假两边相同，相减抵消</div>
+        <div class="eq">$$=\mathbb E_{x_t}\Big[\tfrac{\partial D}{\partial x_t}\,\big(\mathbb E[\bar v_t\mid x_t]-G\big)\Big]=\mathbb E_{x_t}\Big[\tfrac{\partial D}{\partial x_t}\,(v_t-G)\Big]$$</div>
+        <div class="why">对 \(x_t\) 取条件期望；\(\partial D/\partial x_t\) 和 \(G\) 只依赖 \(x_t\)</div>
+      </div>
+      <p>所以在"真假得分之差的期望"里，条件速度可以无偏地替代边缘速度，这和 flow matching 能用条件速度回归是同一个道理。作者接着说：只要 \(G\ne v_t\)，判别器就能被优化到式 (46)–(47) 的 ±1 目标；只有当 \(G(x_t,t)=v_t\) 对所有 \(x_t\) 成立时，才达到均衡（原文式 52）。</p>
+      <h3>讲义的批注：这一步跳得太快</h3>
+      <ul class="plain">
+        <li><b>线性只对一阶量成立。</b>LS 损失是平方，平方项里条件速度的方差不会抵消（见第 4 节）。上面的推导只说明了"差的期望"，没有说明最优判别器是什么。</li>
+        <li><b>均衡唯一性的论证是逐点的。</b>"只要 \(G\ne v_t\)，判别器就能把 \(\partial D/\partial x_t\,(v_t-G)\) 做成非零"默认判别器在每个点都能独立选择梯度方向。但 \(\partial D/\partial x_t\) 必须是<b>同一个标量函数</b>的梯度场，它在不同点之间不是独立的。第 5 讲会证明：存在 \(G\ne v_t\) 的生成器，使最优判别器是常数。式 (52) 的唯一性结论因此不成立。</li>
+      </ul>
+    </div>
+    <aside class="aside"><p>CAFM 的相关工作部分还有一句更强的话："我们的方法收敛到真实流，并保持对原分布的忠实"（§5）。第 5 讲会说明，它能保证的是边缘分布，而不是速度场本身。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>两个独立网络 vs JVP：沿轨迹的全局一致</h2>
+      <p>上面的推导只用到了"关于切向量线性"。那为什么不直接用两个网络 \(D(x_t,t,v)=A(x_t,t)^\top v+B(x_t,t)\)？作者的回答是：JVP 额外强加了约束 \(A=\nabla_xD\)、\(B=\partial_tD\)，于是沿任意轨迹积分，方向导数之和等于势能差（原文式 58）：</p>
+      <div class="display result">$$D(x_1,1)-D(x_0,0)=\int_0^1D_{\text{jvp}}(x_t,t,v_t,1)\,\mathrm dt. \tag{2}$$</div>
+      <p>作者称之为"沿轨迹全局一致"，并报告实验上这个约束改善了优化，两个独立网络的写法在高维数据上效果不好。式 (2) 也正是 CAMF 的出发点：把积分换成区间端点的势能差，就不需要 JVP 了（第 7 讲）。</p>
+      <p>讲义要强调的是这个约束的另一面：\(A\) 必须是一个梯度场（无旋）。<b>判别器能用来区分真假的方向，被限制在"某个势函数的梯度"上</b>。这正是下一讲那个"看不见的方向"的来源。</p>
+    </div>
+    <aside class="aside"><p>"两个网络效果不好"只是一句实验描述，论文没有给出数字。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>梯度不消失（附录 0.E）</h2>
+      <p>GAN 的梯度消失来自支撑不重叠：最优判别器在真假之间形成陡峭边界，而在生成样本附近几乎是平的。作者给了两个角度说明 CAFM 缓解了这个问题。</p>
+      <p><b>直觉角度</b>：AFM 是分段学习 \(G(x_s,s,t)\to x_t\)，区间越短，真假分布越重叠；CAFM 是 \(|t-s|\to0\) 的极限。</p>
+      <p><b>数学角度</b>：记 \(J_x=\partial D/\partial x_t\)、\(g=\partial\mathcal L/\partial D_{\text{jvp}}\)，则生成器收到的梯度（原文式 62–67）是</p>
+      <div class="display">$$\frac{\partial\mathcal L}{\partial G(x_t,t)}=J_x(x_t,t)^\top g,\qquad g=\frac{\mathrm d}{\mathrm da}(a-1)^2=2(a-1). \tag{3}$$</div>
+      <p>只要 \(J_x\ne0\) 且生成器的得分 \(a\ne1\)，梯度就不为零；作者再引用附录 0.D 的结论"只要 \(G\ne v_t\)，最优判别器的 \(J_x\) 就不为零"。实验上 CAFM 确实不需要梯度惩罚和判别器增强就能训练。</p>
+      <p><b>讲义的批注</b>：这个论证依赖上一节那个逐点的结论。对第 5 讲那类误差，最优判别器的 \(J_x\equiv0\)，式 (3) 恰好为零。也就是说，"梯度不消失"在可辨识的方向上成立，在不可辨识的方向上不成立。</p>
+    </div>
+    <aside class="aside"><p>"不需要梯度惩罚"是一个实用的优点，CAMF 也继承了它。但相应地，CAMF 命题 2 假设的判别器 Lipschitz 常数没有任何机制来保证，见第 7 讲。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">5</span>论文没讨论的方差项</h2>
+      <p>把真样本那一项展开。固定 \(x_t\)，记 \(J=\nabla_xD\)、\(b=\partial_tD\)，条件速度的均值 \(v_t\)、协方差 \(\Sigma_t(x_t)=\mathrm{Cov}(\bar v_t\mid x_t)\)：</p>
+      <div class="derive">
+        <div class="eq">$$\mathbb E\big[(J\bar v_t+b-1)^2\mid x_t\big]=(Jv_t+b-1)^2+J\,\Sigma_t\,J^\top$$</div>
+        <div class="why">平方的期望 = 期望的平方 + 方差；这是线性性救不了的部分（讲义推导）</div>
+      </div>
+      <p>第二项惩罚判别器在<b>条件速度方差大的方向</b>上的斜率。条件速度的方差就是"给定 \(x_t\)，还有多少种数据可能产生它"，由式 (2)（导论讲）可知 \(\Sigma_t=\mathrm{Cov}(x\mid x_t)/t^2\)，它在中等噪声、多个模式都可能的区域最大。推论：判别器在那些"本来就模糊"的方向上会被压平，信号集中在后验确定的方向上。</p>
+    </div>
+    <aside class="aside"><p>这一项只出现在判别器的损失里；生成器那一项用的是 \(G\)，没有方差。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">6</span>局部推导：判别器大致对应哪把尺子（讲义推测）</h2>
+      <p>做一个理想化：在一个固定点 \(x_t\) 上，把 \(J\) 和 \(b\) 当作可以自由选择的量（忽略"\(J\) 必须是一个梯度场"以及网络的平滑性）。判别器在这一点的损失是</p>
+      <div class="display">$$\ell(J,b)=(Jv_t+b-1)^2+J\Sigma_tJ^\top+(JG+b+1)^2. \tag{4}$$</div>
+      <div class="derive">
+        <div class="eq">$$b^\ast=-\tfrac12\,J(v_t+G),\qquad \ell=2\big(1-\tfrac12J\delta\big)^2+J\Sigma_tJ^\top,\quad \delta=v_t-G$$</div>
+        <div class="why">先对 \(b\) 求最优</div>
+        <div class="eq">$$J^{\ast\top}=\kappa\,\Sigma_t^{-1}\delta,\qquad \kappa=\frac{1}{1+\tfrac12\,\delta^\top\Sigma_t^{-1}\delta}$$</div>
+        <div class="why">再对 \(J\) 求导令其为零</div>
+        <div class="eq">$$-\nabla_G\,\mathcal L^G\ \propto\ \Sigma_t^{-1}\,(v_t-G)$$</div>
+        <div class="why">代入生成器损失 \((JG+b-1)^2\) 求梯度；比例系数是只依赖 \(\delta^\top\Sigma_t^{-1}\delta\) 的正数</div>
+      </div>
+      <p>对照 flow matching：它的梯度下降方向是 \(v_t-G\)，也就是 \(M=I\)。在这个理想化下，CAFM 的生成器更新方向是 \(\Sigma_t^{-1}(v_t-G)\)，相当于把度量换成了<b>后验精度</b> \(M=\Sigma_t^{-1}\)：在"后验很确定"的方向上纠错更用力，在"本来就模糊"的方向上更宽容。这给了 CAFM"学到的度量"一个具体的候选形式。</p>
+      <p>这只是推测，有两个保留：一是忽略了梯度场约束（下一讲会看到，这个约束会进一步删掉一整类误差）；二是网络的平滑性会让判别器无法逐点最优。检验方法：在二维混合高斯上训练 CAFM 判别器，比较它的梯度方向与 \(\Sigma_t^{-1}(v_t-G)\) 的夹角。</p>
+    </div>
+    <aside class="aside">
+      <p>形式上和线性判别分析（Fisher LDA）一样：最优判别方向是"类均值之差"乘以"协方差的逆"。</p>
+      <p>如果这个推测成立，就可以设计一个不需要判别器的变体：直接用预训练模型的去噪器 Jacobian 估计 \(\Sigma_t\)，做精度加权的 flow matching（第 9 讲的研究方向 D）。</p>
+    </aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>朴素的 \(D(x,t,v)\) 不行：判别器非线性，条件速度无法代替边缘速度。这一条是严格的。</span></li>
+      <li><span>JVP 关于切向量线性，所以"真假得分之差的期望"里条件速度可以替代边缘速度；但论文由此推出"只有 \(G=v_t\) 才均衡"，用的是逐点论证，忽略了 \(\nabla D\) 必须是梯度场。</span></li>
+      <li><span>JVP 强加的梯度场约束带来了"沿轨迹全局一致"，也把判别器能用的方向限制在梯度场上。</span></li>
+      <li><span>LS 损失里有一个论文没讨论的方差项；理想化的局部推导显示 CAFM 大致对应以后验精度 \(\Sigma_t^{-1}\) 为度量的 flow matching（推测）。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

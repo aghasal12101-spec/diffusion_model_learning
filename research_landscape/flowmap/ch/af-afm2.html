@@ -1,0 +1,153 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">对抗 flow 深读 · 第 2 讲 · AFM（二）· ICML 2026</p>
+    <h1>从一步到多步：<em>引导、深度与实验</em></h1>
+    <p class="lede">这一讲读 AFM 的其余部分：多步版本怎么定义，判别器为什么不能看源样本，单步模型的引导为什么要借助"流"，深度重复为什么能让一步胜过多步。最后逐张读实验表，并列出这篇论文依赖的工程技巧和没有回答的问题。</p>
+    <div class="byline"><span>对应原文 <b>§3.3–3.8、§4、附录 C–F</b></span><span>ImageNet 256 <b>XL/2 一步 2.38 · 112 层一步 1.94</b></span></div>
+    <div class="tagrow"><span>两时间映射</span><span>判别器条件</span><span>基于流的分类器引导</span><span>深度重复</span></div>
+  </div>
+  <aside class="aside"><p>原文多步记号：从源时刻 \(s\) 跳到目标时刻 \(t\)，\(t\lt s\)。本讲沿用。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>多步：在相邻边缘之间做对抗</h2>
+      <p>生成器接受源、目标两个时间 \(G(x_s,s,t)\)，判别器只接受目标时间 \(D(x_t,t)\)。训练时 \(x_s\)、\(x_t\) 由<b>独立抽样</b>的 \((x,z)\) 插值得到（原文式 15–17）：</p>
+      <div class="display">$$\mathcal L^G_{\text{adv}}=\mathbb E_{x,z,s,t}\,f\big(D(G(x_s,s,t),t),\,D(x_t,t)\big),\qquad x_\tau=(1-\tau)x+\tau z. \tag{1}$$</div>
+      <p>加噪等价于和高斯卷积，所以每个 \(p_s\) 都是绝对连续的，Brenier 定理仍然适用。OT 正则推广为（原文式 20–21）</p>
+      <div class="display">$$\mathcal L^G_{\text{ot}}=\mathbb E\Big[\frac1n\cdot\frac{1}{w(s,t)}\,\|G(x_s,s,t)-x_s\|_2^2\Big],\qquad w(s,t)=\max(|s-t|,\delta),\ \delta=10^{-3}. \tag{2}$$</div>
+      <p>除以 \(|s-t|\) 是因为跳得越远、允许的位移越大。多步生成器用残差参数化 \(G(x_s,s,t)=x_s-(s-t)\,g(x_s,s,t)\)，和速度预测同形。采样就是逐段跳：\(x_0=x_1+\sum_i\big(G(x_{\tau_i},\tau_i,\tau_{i-1})-x_{\tau_i}\big)\)。</p>
+      <h3>讲义的注解：学到的不是概率流 ODE</h3>
+      <p>式 (1) 只要求 \(G(\cdot,s,t)_\#p_s=p_t\)，式 (2) 再在其中选代价最小的映射，所以多步 AFM 学的是<b>相邻边缘之间的 OT 映射</b>，而不是 flow matching 那条概率流 ODE 的解。两者推前分布相同，配对不同。把这些 OT 映射首尾相接仍然是一个正确的采样器，因为每一段都把 \(p_{\tau_i}\) 送到 \(p_{\tau_{i-1}}\)；但"任意两点之间的映射彼此一致"（半群性质）不再有保证，这也解释了为什么 AFM 只在推理要用的几个固定时间步上训练效果最好。</p>
+    </div>
+    <aside class="aside">
+      <p>作者的说法：\(s,t\) 接近时模型像 flow matching，远时像轨迹模型。</p>
+      <p>"任意步训练比固定步数差"是作者自己报告的（§4.3），归因于容量和批量被分散。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>判别器为什么不能看源样本</h2>
+      <p>一个自然的想法是让判别器同时看源和目标，\(D(x_t,t,x_s,s)\)，以便检查"这一跳对不对"。AFM 明确指出这是错的（§3.4）。用分布的语言说清楚：</p>
+      <div class="derive">
+        <div class="eq">$$(x_s,x_t)^{\text{真}}\sim p_s\otimes p_t\qquad\text{vs}\qquad (x_s,G(x_s))^{\text{假}}\ \text{集中在映射的图像上}$$</div>
+        <div class="why">训练时 \(x\)、\(z\) 独立抽，真样本对是两个边缘的乘积分布；确定性生成器给出的样本对只落在一张"图"上</div>
+      </div>
+      <p>乘积分布不可能等于一个确定映射的图像分布，所以这个判别器的目标对生成器来说<b>不可满足</b>，训练会振荡或发散。只看目标端 \(D(x_t,t)\) 时，判别器比较的是两个边缘分布，确定性映射可以做到相等。</p>
+      <p>这个论证值得记住，它是本分支反复用到的思路：<b>判别器能看见什么，取决于真样本和假样本在它的输入上构成什么分布</b>。第 5 讲分析 CAFM、CAMF 时用的正是同一个思路。</p>
+    </div>
+    <aside class="aside"><p>CAMF 的打分里有 \(D(z_t,t)\) 这一项，它在真假两边取同一个值，所以并不构成"看源样本"。第 7 讲会讨论它到底起什么作用。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>单步模型的引导</h2>
+      <p>以往的对抗方法用一个分类器 \(C(x,c)\) 预测类别概率，给生成器加损失 \(-C(G(z,c),c)\)。AFM 在一维例子里发现这几乎没有作用（原文图 3c）：类别分离良好时，分类器在干净样本上的决策边界很陡、梯度几乎为零。CFG 之所以有效，是因为它的作用沿着整条流在<b>有噪声的时刻</b>累积，那里类别边界被扩散开、梯度不为零。</p>
+      <p>于是 AFM 用一个时间条件的分类器，把生成样本重新加噪到随机时刻 \(t'\) 再打分（原文式 26）：</p>
+      <div class="display">$$\mathcal L^G_{\text{cg}}=\mathbb E_{z,c,z',t'}\Big[-C\big(\mathrm{interp}(G(z,c),z',t'),\,t',\,c\big)\Big]. \tag{3}$$</div>
+      <p>\(t'\) 的范围相当于"在哪些时刻做 CFG"。表 3 显示最佳范围是 \(\mathcal U(0,0.1)\)，比 flow matching 常用的引导区间窄得多，作者认为这是因为对抗模型不加引导就已经生成得不错。如果是对已有的 flow matching 模型做后训练，分类器梯度可以由一对速度场隐式给出（原文式 27–28）：\(\nabla C\sim v(x_t,t)-v(x_t,t,c)\)。</p>
+      <details>
+        <summary>推导与一处小的不严谨：速度并不正比于 score</summary>
+        <div>
+          <p>附录 F 写"预测的速度正比于负 score"。在线性路径下其实是仿射关系：由 Tweedie 公式 \(\mathbb E[\varepsilon\mid z]=-t\,\nabla\log p_t(z)\)，结合式 (2)（导论讲）可得</p>
+          <div class="display">$$v_t(z)=-\frac{z+t\,\nabla\log p_t(z)}{1-t}.$$</div>
+          <p>所以 \(v\) 不正比于 score，但两个速度之差确实正比于 score 之差，\(z\) 项抵消了：</p>
+          <div class="display">$$v(z,t,c)-v(z,t)=-\frac{t}{1-t}\Big(\nabla\log p_t(z\mid c)-\nabla\log p_t(z)\Big).$$</div>
+          <p>式 (28) 的结论因此成立，只是中间那句话不严谨。</p>
+        </div>
+      </details>
+    </div>
+    <aside class="aside"><p>注意 AFM 的主结果用的是<b>单独训练的分类器</b>做引导（B/2 大小、训练 30 个 epoch），这是比较时容易被忽略的额外网络和算力。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>深度重复：一步的瓶颈可能是深度</h2>
+      <p>多步模型每一步都要把隐状态投影回数据空间再重新读入。AFM 的"超深单步模型"把同一组 transformer 块重复使用 2 次或 4 次，隐状态直接传下去，端到端只用单步目标训练，没有任何中间监督；块之间只用一个类似时间步的嵌入区分迭代次数。这样参数量和多步模型完全一致，可以公平比较：</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>AFM-XL/2（675M 参数）</th><th>深度</th><th>NFE</th><th>FID</th></tr></thead>
+        <tbody>
+          <tr><td>标准</td><td>28</td><td>2</td><td>2.11</td></tr>
+          <tr><td>深度重复 ×2</td><td>56</td><td>1</td><td>2.08</td></tr>
+          <tr><td>标准</td><td>28</td><td>4</td><td>2.02</td></tr>
+          <tr><td>深度重复 ×4</td><td>112</td><td>1</td><td>1.94</td></tr>
+        </tbody>
+      </table></div>
+      <p>作者的结论是：单步生成的质量可能不受训练方法限制，而受生成器深度限制。这是一个有意思的观察，但计算量并不相同：112 层的单步模型每次前向的计算量约等于 28 层模型走 4 步。它说明的是"同样的计算量，放在一次深前向里比拆成 4 步更好"，而不是"一步免费胜过多步"。</p>
+    </div>
+    <aside class="aside"><p>深度重复的思路来自 Universal Transformer（Dehghani 等，2019）。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">5</span>主要结果（ImageNet 256，同潜空间与架构）</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>方法</th><th>参数</th><th>引导</th><th>NFE</th><th>FID</th></tr></thead>
+        <tbody>
+          <tr><td>MeanFlow-B/2</td><td>131M</td><td>CFG</td><td>1</td><td>6.17</td></tr>
+          <tr><td><b>AFM-B/2</b></td><td>130M</td><td>CG + DA</td><td>1</td><td><b>3.05</b></td></tr>
+          <tr><td>MeanFlow-XL/2</td><td>676M</td><td>CFG</td><td>1</td><td>3.43</td></tr>
+          <tr><td>AlphaFlow-XL/2（同期）</td><td>676M</td><td>CFG</td><td>1</td><td>2.81</td></tr>
+          <tr><td>StyleGAN-XL</td><td>166M</td><td>CG + cGAN</td><td>1</td><td>2.30</td></tr>
+          <tr><td><b>AFM-XL/2</b></td><td>673M</td><td>CG + DA</td><td>1</td><td><b>2.38</b></td></tr>
+          <tr><td>MeanFlow-XL/2（1000 epoch）</td><td>676M</td><td>CFG</td><td>2</td><td>2.20</td></tr>
+          <tr><td><b>AFM-XL/2</b></td><td>675M</td><td>CG + DA</td><td>2 / 4</td><td><b>2.11 / 2.02</b></td></tr>
+        </tbody>
+      </table></div>
+      <p><b>无引导</b>：AFM-XL/2 一步 3.98、两步 2.36，同潜空间下 SiT-XL/2 走 250 步是 8.30（表 6）。作者把这归因于判别器是学到的感知度量、对抗目标更接近 JS 散度而对离群点不敏感（§3.6），这只是假设，没有实验把度量的作用单独分离出来。CAFM 正是想把这个"无引导更好"的现象搬到多步 flow matching 上。</p>
+      <p><b>引导类型</b>（表 8，XL/2 一步）：无 3.98，只加判别器增强（DA）3.86，只加分类器引导（CG）2.54，两者都加 2.38。也就是说，2.38 中相当一部分来自外部分类器的引导。</p>
+      <p><b>计算量</b>（附录 E 表 12）：按每次生成器更新算，AFM 的计算量是 MeanFlow 的 3.6 倍（判别器的前向、反传与梯度惩罚）；因为需要的 epoch 少，折算后约为 MeanFlow 的 1.88 倍，换来约 15% 的 FID 提升。</p>
+    </div>
+    <aside class="aside">
+      <p>AFM 使用按类别均衡的评估（每类 50 张），作者说明这可能带来约 0.1 FID 的优势，并尽量只和同样评估方式的结果比较。</p>
+      <p>FID 是对整个训练集统计量算的（ADM 的预计算统计）。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">6</span>批判性阅读：AFM 依赖什么、没回答什么</h2>
+      <h3>依赖的工程技巧（附录 C、D）</h3>
+      <ul class="plain">
+        <li><b>EMA 重载</b>：EMA 模型的性能进入平台期后，每个 epoch 都把在线生成器替换成 EMA 权重，同时降低学习率。作者说这对接近最佳性能"非常有效"。</li>
+        <li><b>判别器重载</b>：训练停滞时，从更早的检查点重新加载判别器。附录 D 写明这是<b>手动</b>做的："测试几个不同 epoch 的检查点，只在训练再次停滞时重载"。</li>
+        <li><b>多阶段的手调日程</b>：表 11 中每个模型都有三到四个阶段，学习率、\(\lambda_{\text{ot}}\)、是否重载各不相同，作者说这些模式是"训练中找到的"，留待以后自动化。</li>
+        <li><b>判别器增强</b>：在潜空间做整数平移和随机擦除，与分类器引导一起使用。</li>
+      </ul>
+      <p>这些技巧解决的是 GAN 本身的老问题，作者也说明 AFM 并没有解决梯度消失。问题在于：AFM 的稳定性有多少来自 OT 正则，有多少来自这些技巧，论文没有分离开。</p>
+      <h3>没有回答的问题</h3>
+      <ul class="plain">
+        <li><b>唯一性在高维是否成立？</b>没有测量不同随机种子下同一噪声的输出差异。</li>
+        <li><b>泛化的解释是否成立？</b>§3.6 的三条理由（感知度量、JS 散度、对离群点不敏感）都是假设。</li>
+        <li><b>与 CFG 模型的比较是否对等？</b>AFM 用外部分类器加判别器增强，基线用 CFG。</li>
+        <li><b>可复现性</b>：手动重载判别器和逐模型的手调日程，使得结果对实施细节高度敏感。</li>
+      </ul>
+    </div>
+    <aside class="aside"><p>这些问题并不否定 AFM 的贡献。它第一次在标准 DiT 上从头训练出有竞争力的一步 GAN，并把对抗训练推广到了多步。后两篇都建立在它的判别器结构和损失形式上。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>多步 AFM 在相邻边缘之间做对抗并选 OT 映射，学到的不是概率流 ODE，所以固定时间步训练比任意步更好。</span></li>
+      <li><span>判别器不能看源样本：真样本对是乘积分布，确定映射无法匹配。"判别器能看见什么取决于真假样本构成什么分布"是本分支的基本思路。</span></li>
+      <li><span>单步引导要借助加噪后的分类器；深度重复说明同样的计算量放进一次深前向更好。</span></li>
+      <li><span>结果依赖 EMA 重载、手动判别器重载、多阶段手调日程和外部分类器，OT 正则本身的贡献没有被单独分离。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

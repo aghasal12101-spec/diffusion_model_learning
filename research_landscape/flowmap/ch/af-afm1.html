@@ -1,0 +1,120 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">对抗 flow 深读 · 第 1 讲 · AFM（一）· ICML 2026</p>
+    <h1>GAN 为什么难训：<em>最优解不唯一</em></h1>
+    <p class="lede">AFM 的核心论点只有一句：普通 GAN 只要求推前分布正确，可行的传输映射有无穷多个，生成器会在它们之间漂移；加一个最优传输正则，把解钉在唯一的 Brenier 映射上，训练就稳定了。这一讲逐式读单步版本：对抗目标、近似梯度惩罚、OT 正则、λ 的两难和梯度归一化，最后指出论证里没有闭合的地方。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2511.22475" target="_blank" rel="noopener">2511.22475</a></b></span><span>对应原文 <b>§3.1–3.2、§3.4、§4.2、表 1–2</b></span></div>
+    <div class="tagrow"><span>RpGAN</span><span>R1/R2 有限差分</span><span>Brenier 定理</span><span>梯度归一化</span></div>
+  </div>
+  <aside class="aside"><p>AFM 的单步模型直接从高斯噪声映射到数据，不需要老师，也不需要中间时间步。多步版本在第 2 讲。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>对抗目标与它的正则</h2>
+      <p>生成器 \(G:\mathbb R^n\to\mathbb R^n\) 把噪声 \(z\) 送到数据空间，判别器 \(D:\mathbb R^n\to\mathbb R\) 打分。AFM 采用相对论目标（原文式 1–2）：</p>
+      <div class="display">$$\mathcal L^D_{\text{adv}}=\mathbb E_{z,x}\,f\big(D(x),D(G(z))\big),\qquad \mathcal L^G_{\text{adv}}=\mathbb E_{z,x}\,f\big(D(G(z)),D(x)\big),\qquad f(a,b)=-\log\sigma(a-b). \tag{1}$$</div>
+      <p>相对论形式只关心真假样本得分的<b>差</b>，作者引用的理由是它的损失地形更好，也是近期最强 GAN 的选择。代价是判别器的绝对数值可以整体漂移，所以要再加一个居中惩罚（原文式 7）：</p>
+      <div class="display">$$\mathcal L^D_{\text{cp}}=\mathbb E\big[(D(x)+D(G(z)))^2\big],\qquad \lambda_{\text{cp}}=0.01. \tag{2}$$</div>
+      <h3>R1、R2 梯度惩罚的有限差分近似</h3>
+      <p>R1 惩罚真样本处判别器的梯度，R2 惩罚假样本处的梯度，作用是防止生成器被推离均衡，并限制判别器的 Lipschitz 常数。直接算要做二阶反传，AFM 改用有限差分（原文式 3–6，来自 APT）：</p>
+      <div class="derive">
+        <div class="eq">$$\mathbb E_{\nu}\Big[\tfrac{1}{\epsilon^2}\big(D(x+\epsilon\nu)-D(x)\big)^2\Big]\approx\mathbb E_\nu\big[(\nabla D(x)\cdot\nu)^2\big]=\|\nabla D(x)\|^2$$</div>
+        <div class="why">一阶 Taylor 展开，\(\nu\sim\mathcal N(0,I)\)，用 \(\mathbb E[\nu\nu^\top]=I\)。\(\epsilon=0.01\)，只在 25% 的样本上计算</div>
+      </div>
+      <p>这样只需要多做一次前向，计算量从二阶反传降到一次前向加一次反传。判别器的完整损失是式 (1) 加 \(\lambda_{\text{gp}}\)（R1 + R2）加式 (2)。</p>
+    </div>
+    <aside class="aside">
+      <p>R1/R2 的系数 \(\lambda_{\text{gp}}\) 需要调。表 1 显示它和 \(\lambda_{\text{ot}}\) 有交互，最终设置 0.25。</p>
+      <p>注意：这些正则都在判别器上，没有一个约束生成器"把 z 送到哪里"。这正是第 2 节要处理的。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>非唯一性：GAN 的均衡是一整个集合</h2>
+      <p>设对抗目标在无限容量和完美优化下能达到全局最优，此时它只保证</p>
+      <div class="display">$$G_\#\,\mathcal N(0,I)=p_{\text{data}}. \tag{3}$$</div>
+      <p>满足式 (3) 的映射有无穷多个：任取一个合格的 \(G\)，再复合一个保持高斯不变的变换（比如任意旋转 \(Q\)），\(G\circ Q\) 一样合格。对抗目标在这些映射之间完全平坦，训练中没有任何力让生成器停在其中某一个上，于是它可以沿着这个平坦的集合漂移，判别器也跟着追。AFM 认为这是 GAN 在标准 transformer 上难以从头训练的一个关键原因。</p>
+      <div class="thm">
+        <div class="thm-label">Brenier 定理 <i>（AFM 引用的工具）</i></div>
+        <p>源分布绝对连续（例如高斯）、代价为二次 \(c(x,z)=\|x-z\|^2\) 时，把源分布推到目标分布的映射中，<b>传输代价最小的那一个存在且唯一</b>，并且它是某个凸函数的梯度。</p>
+      </div>
+      <p>于是 AFM 把"合格"交给对抗项，把"选哪一个"交给一个传输代价项（原文式 10–14）：</p>
+      <div class="display result">$$G^\ast=\arg\min_{G:\,G_\#\mathcal N=p_{\text{data}}}\int\|G(z)-z\|^2\,\mathrm dz,\qquad \mathcal L^G_{\text{AF}}=\mathcal L^G_{\text{adv}}+\lambda_{\text{ot}}\,\mathbb E_z\Big[\tfrac1n\|G(z)-z\|_2^2\Big]. \tag{4}$$</div>
+      <p>为了让 \(\|G(z)-z\|\) 有意义，AFM 要求噪声与数据同维度。这对潜空间模型不是问题。作者在一维混合高斯上验证：不同随机初始化下，AFM 总学到同一个映射，普通 GAN 每次学到的都不一样（原文图 1）。</p>
+      <figure class="lab" data-lab="transport" data-map="ot" data-h="0.15">
+        <figcaption>一维示意。<b>单调映射</b>就是 OT 映射；<b>打乱的映射</b>的推前分布同样正确（把 \(h\) 拖到 0 看直方图），但传输代价大得多。两者对式 (3) 来说一样好，对式 (4) 来说只有前者是解。有限容量（\(h\gt0\)）时，打乱的映射在峰之间漏出的样本更多，说明 OT 映射也更容易被网络表示。</figcaption>
+      </figure>
+    </div>
+    <aside class="aside">
+      <p>和 flow matching 对照：flow matching 的 ODE 终点也定义了一个确定映射，但它一般<b>不是</b> OT 映射（独立配对的边缘流会弯曲）。Rectified Flow 分支讨论过这一点。</p>
+      <p>第 5 讲会看到，CAFM 和 CAMF 在更细的层次上遇到了同样的"平坦方向"，但它们在后训练时把 OT 项关掉了。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>\(\lambda_{\text{ot}}\) 的两难与衰减</h2>
+      <p>实际训练中，OT 项和对抗项会竞争：OT 项把解拉向恒等映射 \(G(z)=z\)，对抗项要求分布正确。\(\lambda_{\text{ot}}\) 太小，优化困在局部极小；太大，分布匹配被破坏。表 1、表 2（B/2，一步）给出了这个两难：</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>FID（20 epoch）</th><th>\(\lambda_{\text{ot}}=0\)</th><th>0.1</th><th>0.2</th><th>0.5</th></tr></thead>
+        <tbody>
+          <tr><td>\(\lambda_{\text{gp}}=0.1\)</td><td>178.22</td><td>60.20</td><td>70.15</td><td>178.00</td></tr>
+          <tr><td>\(\lambda_{\text{gp}}=0.25\)</td><td>174.93</td><td>54.92</td><td>53.90</td><td>157.06</td></tr>
+          <tr><td>\(\lambda_{\text{gp}}=0.5\)</td><td>171.81</td><td>73.85</td><td>57.51</td><td>62.38</td></tr>
+        </tbody>
+      </table></div>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>\(\lambda_{\text{ot}}\) 的设置（100 epoch）</th><th>FID</th></tr></thead>
+        <tbody>
+          <tr><td>恒为 0.2</td><td>29.4</td></tr>
+          <tr><td>0.2 → 0.01 余弦衰减</td><td>8.51</td></tr>
+          <tr><td>0.2 → 0 余弦衰减</td><td>8.69</td></tr>
+        </tbody>
+      </table></div>
+      <p>没有 OT 项时，无论梯度惩罚多大，FID 都在 170 以上，即训练发散。这是"非唯一性导致不稳定"最直接的实验证据。但同样重要的是第二张表：<b>OT 项必须衰减</b>，否则它造成的偏差会严重损害结果。</p>
+      <h3>讲义的分析：论证没有闭合的地方</h3>
+      <ul class="plain">
+        <li><b>有限 \(\lambda_{\text{ot}}\) 下的解不是 Brenier 映射。</b>对任意固定的 \(\lambda_{\text{ot}}\gt0\)，式 (4) 的最优解是"对抗损失加传输代价"的折中：分布不完全正确，映射偏向恒等。只有在 \(\lambda_{\text{ot}}\to0\) 且对抗项已经收敛的极限下，解才趋于 Brenier 映射。最终设置停在 0.001，所以论文没有严格证明学到的就是 OT 映射。</li>
+        <li><b>衰减本身才是关键。</b>表 2 说明 OT 项的主要作用像一个"训练初期的稳定器"：先把生成器拉进一个良好的盆地，再逐渐放手。这和"唯一性"的叙述并不完全一致，更像一种退火式的正则化。</li>
+        <li><b>唯一性的证据只在一维。</b>"不同初始化学到同一个映射"只在一维混合高斯上展示；高维下没有测量学到的映射之间的差异，例如同一噪声在不同运行下的输出距离。</li>
+      </ul>
+    </div>
+    <aside class="aside">
+      <p>表 1 中 \(\lambda_{\text{ot}}=0.5\) 时，\(\lambda_{\text{gp}}\) 从 0.25 变到 0.5，FID 从 157 降到 62，说明两个正则的强度需要一起调。</p>
+      <p>"退火式正则"是讲义的解读；作者的表述是"\(\lambda_{\text{ot}}\) 太小陷局部极小，太大破坏分布匹配，所以衰减"。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>梯度归一化：让 \(\lambda_{\text{ot}}\) 能跨模型迁移</h2>
+      <p>生成器的梯度是两部分之和（原文式 22）：</p>
+      <div class="display">$$\frac{\partial\mathcal L^G_{\text{AF}}}{\partial\theta}=\frac{\partial G(z)}{\partial\theta}\cdot\underbrace{\frac{\partial D(G(z))}{\partial G(z)}\cdot\frac{\partial\mathcal L^G_{\text{adv}}}{\partial D(G(z))}}_{\text{来自判别器，大小不可控}}+\frac{\partial G(z)}{\partial\theta}\cdot\frac{\lambda_{\text{ot}}\,\partial\mathcal L^G_{\text{ot}}}{\partial G(z)}. \tag{5}$$</div>
+      <p>普通 GAN 只有第一项，Adam 会按参数重新缩放步长，所以梯度的绝对大小无所谓。AFM 有两项，它们的<b>比例</b>决定了 OT 正则的实际强度，而判别器传回来的梯度大小随结构、初始化、惩罚强度变化很大。于是在 \(G(z)\) 和 \(D\) 之间插一个算子 \(\phi\)：前向是恒等，反向时把对抗梯度归一化（原文式 23）：</p>
+      <div class="display">$$\phi'=\frac{\partial\mathcal L^G_{\text{adv}}/\partial G(z)}{\sqrt n\cdot\sqrt{\mathrm{EMA}\big(\|\partial\mathcal L^G_{\text{adv}}/\partial G(z)\|_2^2,\ \beta_2\big)}}. \tag{6}$$</div>
+      <p>可以把它看成把 Adam 的二阶矩归一化搬到反传路径上：对抗梯度被缩放到单位尺度，\(\lambda_{\text{ot}}\) 就有了跨模型规模的可比含义。EMA 衰减取 Adam 的 \(\beta_2\)。</p>
+    </div>
+    <aside class="aside"><p>这一设计在后两篇里没有保留：CAFM 后训练时 \(\lambda_{\text{ot}}=0\)，CAMF 也是，所以比例问题消失了。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>对抗目标只约束推前分布，可行映射构成一个平坦的集合，生成器会在其中漂移；没有 OT 项时 AFM 训练发散（表 1）。</span></li>
+      <li><span>OT 正则借助 Brenier 定理在可行映射中选唯一的最小代价者；但它必须衰减，有限 \(\lambda_{\text{ot}}\) 下的解并不严格是 OT 映射，高维唯一性也没有直接验证。</span></li>
+      <li><span>梯度归一化把对抗梯度缩放到单位尺度，使两个损失项的比例可控。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

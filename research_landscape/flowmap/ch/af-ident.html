@@ -1,0 +1,173 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">对抗 flow 深读 · 第 5 讲 · 讲义的分析</p>
+    <h1>可辨识性：<em>判别器到底约束了什么</em></h1>
+    <p class="lede">这一讲回答贯穿全分支的问题。结论是：CAFM 的判别器只能看见"速度误差是否改变各时刻的边缘分布"；CAMF 和 AFM 的判别器只能看见"每个区间上的推前分布是否正确"。凡是不改变这些分布的误差，最优判别器都是常数，生成器一点梯度也拿不到。两篇论文的后训练阶段都只有对抗项，所以这些方向上没有任何力。我们给出证明、一个可以拖动的实验和数值验证，再讨论它对论文结论和后续研究意味着什么。</p>
+    <div class="byline"><span>性质 <b>讲义推导 + 数值验证</b></span><span>代码 <b>experiments/identifiability/</b></span></div>
+    <div class="tagrow"><span>连续性方程</span><span>推前分布</span><span>不可辨识方向</span><span>Benamou–Brenier</span></div>
+  </div>
+  <aside class="aside"><p>本讲内容不是论文的结论。证明假设判别器足够光滑、在无穷远处衰减（分部积分没有边界项），并且是对判别器在函数空间中的最优解而言的；有限容量网络的情形需要另外讨论。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>问题的提法</h2>
+      <p>第 2 讲给出过一个基本思路：判别器能看见什么，取决于真样本和假样本在它的输入上构成什么分布。现在把它用在 CAFM 上。记生成器速度和真实边缘速度之差为</p>
+      <div class="display">$$e_t(x)=G(x,t)-v_t(x). \tag{1}$$</div>
+      <p>问题是：对哪些 \(e\)，最优判别器能给生成器非零的梯度？反过来，哪些 \(e\) 判别器根本分辨不出来？后者构成的集合就是这个准则的"不可辨识方向"。</p>
+      <p>先说一个物理上的事实。速度场 \(G\) 推动概率密度按连续性方程演化：\(\partial_tp_t+\nabla\!\cdot(p_tG)=0\)。如果 \(\nabla\!\cdot(p_t\,e_t)=0\)，那么 \(G\) 和 \(v_t\) 推出<b>同一条边缘概率路径</b>：每一时刻的粒子分布都一样，只是每个粒子走的路线不同。最简单的例子是各向同性高斯上加一个旋转场：每个粒子都在绕圈，但整团粒子的分布不变。</p>
+    </div>
+    <aside class="aside"><p>严格说，连续性方程的方向取决于时间往哪边走；这里 \(t\) 从 1 走到 0，符号不影响结论。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>定理一：CAFM 的判别器只看连续性方程</h2>
+      <div class="thm">
+        <div class="thm-label">定理 1 <i>（讲义推导）</i></div>
+        <p>考虑 CAFM 的 LS 博弈（第 3 讲式 2）加居中惩罚，\(\lambda_{\text{cp}}\ge0\)，真假两项都在数据路径上的同一个 \(x_t\sim p_t\) 处求值。若对几乎所有 \(t\)，\(\nabla\!\cdot\big(p_t\,e_t\big)=0\)，则对任意判别器 \(D\) 都有 \(\mathcal L^D(D)\ge2\)，等号在 \(D\equiv0\) 时取到。此时生成器的梯度为零。</p>
+        <p>反之，若在正测度集上 \(\nabla\!\cdot\big(p_t\,e_t\big)\ne0\)，则存在判别器使 \(\mathcal L^D\lt2\)，生成器得到非零梯度。</p>
+      </div>
+      <div class="proof">
+        <p><span class="lead">证明.</span>记 \(a=\nabla D\cdot v_t+\partial_tD\)（用边缘速度）、\(s=\nabla D\cdot e_t\)，于是生成器的得分 \(c=\nabla D\cdot G+\partial_tD=a+s\)。条件速度只出现在真样本一项：</p>
+        <div class="derive">
+          <div class="eq">$$\mathbb E\big[(\nabla D\cdot\bar v_t+\partial_tD-1)^2\big]=\mathbb E\big[(a-1)^2\big]+V,\quad V=\mathbb E\big[\nabla D^\top\Sigma_t\nabla D\big]\ge0$$</div>
+          <div class="why">对 \(x_t\) 取条件期望，平方的期望 = 期望的平方 + 方差（第 4 讲第 5 节）</div>
+          <div class="eq">$$\mathcal L^D=\mathbb E\big[(a-1)^2+(a+s+1)^2\big]+V+\lambda_{\text{cp}}\mathbb E[D^2]$$</div>
+          <div class="why">加上假样本一项和居中惩罚</div>
+          <div class="eq">$$=2+2\,\mathbb E[s]+\mathbb E\big[a^2\big]+\mathbb E\big[(a+s)^2\big]+V+\lambda_{\text{cp}}\mathbb E[D^2]$$</div>
+          <div class="why">展开平方：\((a-1)^2+(a+s+1)^2=2+2s+a^2+(a+s)^2\)</div>
+          <div class="eq">$$\mathbb E[s]=\mathbb E_t\!\int p_t\,\nabla D\cdot e_t\,\mathrm dx=-\,\mathbb E_t\!\int D\;\nabla\!\cdot\!\big(p_t\,e_t\big)\,\mathrm dx=0$$</div>
+          <div class="why">分部积分（无边界项），再用假设 \(\nabla\!\cdot(p_te_t)=0\)</div>
+        </div>
+        <p>其余各项都非负，所以 \(\mathcal L^D\ge2\)，\(D\equiv0\) 时 \(a=s=V=0\)，取到等号。此时生成器损失 \(\mathbb E[(c-1)^2]\) 对 \(G\) 的梯度是 \(2(c-1)\nabla D=0\)。反方向：取任意 \(\psi\) 使 \(\mathbb E_t\!\int\psi\,\nabla\!\cdot(p_te_t)\,\mathrm dx\ne0\)，令 \(D=\alpha\psi\)，则 \(\mathcal L^D(\alpha)=2+2\alpha\,\mathbb E[\nabla\psi\cdot e_t]+O(\alpha^2)\)，选合适符号的小 \(\alpha\) 即可低于 2。<span class="qed">∎</span></p>
+      </div>
+      <p>所以 CAFM 可以辨识的不是速度场本身，而是速度场推出的边缘路径。所有推出同一条路径的速度场，在 CAFM 看来一样好。</p>
+    </div>
+    <aside class="aside">
+      <p>证明里没有用到"\(D\) 是什么网络"，只用到了一件事：判别器的分数是某个标量函数的方向导数。这正是第 4 讲提到的 JVP 带来的梯度场约束。</p>
+      <p>和第 4 讲的局部推导对照：那里假设 \(\nabla D\) 在每个点可以自由选择，得到 \(\Sigma_t^{-1}(v_t-G)\)；加上"它必须是同一个函数的梯度"之后，散度为零的那部分误差被整个删掉了。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>自己动手：旋转误差看不见</h2>
+      <p>数据取各向同性高斯 \(x\sim\mathcal N(0,0.25I)\)。此时每个时刻的边缘都是各向同性高斯，真实速度是径向的 \(v_t(z)=k(t)\,z\)，精确的 flow map 只是一个缩放。旋转场 \(Rz\) 满足 \(\nabla\!\cdot(p_t\,Rz)=p_t\,\nabla\!\cdot(Rz)+Rz\cdot\nabla p_t=0\)，所以"速度加旋转"不改变任何边缘分布；"速度加径向项"则会改变。</p>
+      <figure class="lab" data-lab="ident" data-kind="rot" data-w="1">
+        <figcaption>实验在一个含 30 个多项式特征的判别器函数类里<b>精确求出最优判别器</b>：LS 目标对系数是二次的，最优解闭式可得。切到<b>旋转误差</b>：粒子云和真实边缘完全重合，但每条轨迹（实线）都偏离了真实轨迹（虚线），flow matching 损失明显增大，最优判别器的损失却停在 2，生成器拿不到梯度。切到<b>径向误差</b>：粒子云的尺度不对，判别器立刻看见。<b>两者叠加</b>时，判别器只能看见其中径向的那一部分。</figcaption>
+      </figure>
+      <p>用神经网络判别器做同样的检验（PyTorch，三层 MLP，训练到收敛），结果一致。两种误差在 flow matching 损失下几乎一样大（0.817 和 0.822）：</p>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>准则</th><th>精确解</th><th>旋转误差（不改变边缘）</th><th>径向误差（改变边缘）</th></tr></thead>
+        <tbody>
+          <tr><td>CAFM：最优判别器损失</td><td>2.0000</td><td><b>2.0000</b></td><td>1.5994</td></tr>
+          <tr><td>CAFM：生成器梯度信号</td><td>0.0015</td><td><b>0.0030</b></td><td>0.6187</td></tr>
+          <tr><td>CAMF：最优判别器损失</td><td>2.0000</td><td><b>2.0003</b></td><td>1.7775</td></tr>
+          <tr><td>CAMF：对 \(u\) 的梯度</td><td>0.0017</td><td><b>0.0020</b></td><td>0.3190</td></tr>
+        </tbody>
+      </table></div>
+      <p>CAMF 那一行用的是"把精确 flow map 再旋转 1 弧度"的映射：它不是 ODE 的解，但把 \(p_t\) 推到了正确的 \(p_r\)。</p>
+    </div>
+    <aside class="aside"><p>脚本在仓库的 <code>experiments/identifiability/</code>，CPU 上几分钟即可跑完，可以改数据分布、误差形式和判别器结构自己验证。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>定理二：CAMF（以及 AFM）只看推前分布</h2>
+      <div class="thm">
+        <div class="thm-label">定理 2 <i>（讲义推导）</i></div>
+        <p>考虑 CAMF 的 LS 博弈（第 7 讲式 6–8）：\(\mathcal A^{\text{real}}=(D(z_t,t)-D(z_r,r))/\Delta\)、\(\mathcal A^{\text{fake}}=(D(z_t,t)-D(\hat z_r,r))/\Delta\)，\(\hat z_r=T_{t\to r}(z_t)\)。若对几乎所有 \((t,r)\) 都有 \((T_{t\to r})_\#\,p_t=p_r\)，则 \(\mathcal L^D\ge2\)，\(D\equiv0\) 取到等号，生成器梯度为零；反之存在判别器使 \(\mathcal L^D\lt2\)。</p>
+      </div>
+      <div class="proof">
+        <p><span class="lead">证明.</span>真端点 \(z_r=(1-r)x+r\varepsilon\) 的边缘就是 \(p_r\)；推前条件给出假端点的边缘也是 \(p_r\)。两个分数共享同一个 \(D(z_t,t)\)，所以</p>
+        <div class="derive">
+          <div class="eq">$$\mathbb E\big[\mathcal A^{\text{real}}\big]-\mathbb E\big[\mathcal A^{\text{fake}}\big]=\mathbb E_{t,r}\,\frac{1}{\Delta}\Big(\mathbb E_{p_r}\!\big[D(\cdot,r)\big]-\mathbb E_{p_r}\!\big[D(\cdot,r)\big]\Big)=0$$</div>
+          <div class="why">对每个固定的 \((t,r)\) 先取期望，两边的 \(D(z_t,t)\) 也相同</div>
+          <div class="eq">$$\mathcal L^D=\mathbb E\big[(\mathcal A^{\text{real}})^2\big]+\mathbb E\big[(\mathcal A^{\text{fake}})^2\big]+2-2\big(\mathbb E\mathcal A^{\text{real}}-\mathbb E\mathcal A^{\text{fake}}\big)+\text{居中项}\ \ge\ 2$$</div>
+          <div class="why">展开 \((A-1)^2+(B+1)^2\)，一次项恰好是两个期望之差</div>
+        </div>
+        <p>\(D\equiv0\) 时所有分数为零，取到等号。反方向与定理 1 相同：若某个区间上推前分布不对，就有函数 \(\psi\) 使两个期望不等，小扰动 \(D=\alpha\psi\) 把损失降到 2 以下。<span class="qed">∎</span></p>
+      </div>
+      <p>AFM 的端点判别器同理：相对论损失 \(\mathrm{softplus}(-(a-b))\) 是凸函数，真假两边同分布时由 Jensen 不等式，最优判别器也是常数。这正是 AFM 自己说的"对抗目标只约束分布"，只不过它当时用 OT 正则解决了，而 CAMF 后训练时 \(\lambda_{\text{ot}}=0\)，也没有 MeanFlow 损失（第 7 讲）。</p>
+      <p>一个推论：<b>在可辨识的内容上，CAMF 的区间准则和 AFM 的端点准则是同一类东西</b>。共享的锚点 \(D(z_t,t)\)、用条件路径上的 \(z_r\) 作真样本、除以 \(\Delta\)，这些设计只改变优化的几何（梯度的尺度和方差），不改变不动点集合。</p>
+    </div>
+    <aside class="aside"><p>CAMF 正文说对抗项"把生成器的端点推向真实端点"（§3.2），图 3c 也画成逐样本比较。定理 2 说明，它能保证的只是端点的分布，而不是每个端点。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">5</span>后果：哪些没影响，哪些有影响</h2>
+      <h3>没影响：精确积分时的采样分布</h3>
+      <p>不可辨识方向上的误差不改变边缘路径，所以用 \(G\) 精确解 ODE，得到的样本分布和真实流完全一样。SDE 采样也一样：由线性路径下速度与 score 的仿射关系（第 2 讲），从 \(G\) 推出来的 score 误差是 \(-\tfrac{1-t}{t}e_t\)，SDE 漂移的误差是 \(e_t\) 乘一个只依赖时间的标量，仍满足散度条件，Fokker–Planck 方程的解不变。从这个角度说，CAFM 的"看不见"并不损害它的主要目标。</p>
+      <h3>有影响的四件事</h3>
+      <ul class="plain">
+        <li><b>没有回复力，可能漂移。</b>后训练时生成器损失里只有对抗项（CAFM 的 \(\lambda_{\text{ot}}=0\)；CAMF 的算法 3 只有 \(\mathcal L^G_{\text{adv}}\)）。不可辨识方向上没有任何力把模型拉回去，只靠初始化和网络的隐式偏好。<i>推测</i>：这和 CAFM 极窄的超参数窗口（学习率 5e-5 发散、每步只更新判别器 8 次就发散）以及"训 20 个 epoch 不比 10 个更好"是一致的。</li>
+        <li><b>速度不再是条件期望。</b>由导论讲式 (2)，\(G\) 隐含的去噪器是 \(z-tG\)，误差 \(t\,e_t\)；flow matching 损失增加 \(\mathbb E\|e_t\|^2\)。凡是把速度当作去噪器或 score 来用的地方都会受影响：编辑与反演、拿它当蒸馏老师、以及 CFG。CFG 用 \(v_c-v_u\) 近似 score 之差，而条件和无条件两个分支各自在不同的等价类里漂移，差值里会混进与 score 无关的分量。<i>推测</i>：这和 CAFM 表 7 中"CFG 越大增益越小、sFID 在 CFG≥1.4 后变差"一致。</li>
+        <li><b>少步离散化不受控。</b>等价类里不同速度场的轨迹弯曲程度可以完全不同（实验里的旋转就是在原轨迹上加了绕圈），精确积分没差别，少步 Euler 却差别很大。CAMF 的实验里，CAFM 后训练的模型在 4 步时 FID 约 80、1 步约 330（第 8 讲）。</li>
+        <li><b>"收敛到真实流"的说法不成立。</b>见第 7 节的对照表。</li>
+      </ul>
+    </div>
+    <aside class="aside"><p>"漂移"可以直接测：长时间纯对抗训练，记录 flow matching 损失（在留出集上）、同一噪声的 ODE 终点相对初始化的位移、以及少步 FID。如果这三者变差而多步 FID 不变，就是等价类内漂移的证据。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">6</span>在等价类里选一个：Benamou–Brenier</h2>
+      <p>AFM 面对映射层面的非唯一性时，用 OT 正则选了一个。速度层面有一个对应的经典结果：在推出同一条边缘路径的所有速度场中，动能最小的那个是唯一的，并且是一个梯度场。</p>
+      <div class="derive">
+        <div class="eq">$$\min_G\ \mathbb E_{t}\,\mathbb E_{p_t}\|G\|^2\quad\text{s.t.}\quad \nabla\!\cdot\!\big(p_t(G-v_t)\big)=0$$</div>
+        <div class="why">Benamou–Brenier 动力学形式的最优传输</div>
+        <div class="eq">$$\mathbb E_{p_t}\big[G^\ast\cdot e\big]=0\quad\forall e:\ \nabla\!\cdot(p_te)=0\ \Longrightarrow\ G^\ast=\nabla\varphi_t$$</div>
+        <div class="why">一阶条件：最优解与所有"不改变边缘的方向"正交；在 \(L^2(p_t)\) 里与它们正交的就是梯度场（加权 Helmholtz 分解）</div>
+      </div>
+      <p>有意思的是，CAFM 自己的连续 OT 正则 \(\mathbb E\|G\|^2\)（第 3 讲式 3）正是这个动能。所以它本来就能在等价类里选出唯一解，但后训练时被关掉了，理由是"去掉欧氏范数的偏差"。而表 9 显示 \(\lambda_{\text{ot}}=0.01\) 时多步 FID 从 3.63 变差到 4.50：\(\mathbb E\|G\|^2\) 不只在等价类<b>内部</b>选择，也在会改变分布的方向上把速度往零压，带来偏差。</p>
+      <p>这里有一个清楚的研究问题：能不能设计一个只作用在不可辨识方向上的正则，比如只惩罚误差的无散部分，或者用一个小权重的 flow matching 锚点，让它既消除漂移，又不引入分布层面的偏差？第 9 讲的研究方向 A 就是围绕这一点。</p>
+    </div>
+    <aside class="aside"><p>边缘速度 \(v_t\) 一般<b>不是</b>梯度场：独立配对下 flow matching 的速度场可以有旋度。所以"选最小动能的那个"会把解从 \(v_t\) 移开，这本身就会改变轨迹（往往更直），对少步可能有利，对"保持与 FM 预训练模型一致"不利。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">7</span>与论文原话的对照</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>出处</th><th>原文说法</th><th>讲义的判断</th></tr></thead>
+        <tbody>
+          <tr><td>CAFM 附录 0.D 式 (52)</td><td>只有当 \(G=v_t\) 对所有 \(x_t\) 成立时才达到均衡</td><td>不成立：满足 \(\nabla\!\cdot(p_te_t)=0\) 的 \(G\) 都是均衡（定理 1）</td></tr>
+          <tr><td>CAFM §5 相关工作</td><td>方法收敛到真实流；轨迹与标准 flow matching 相同</td><td>只保证边缘路径相同，轨迹可以不同</td></tr>
+          <tr><td>CAFM 附录 0.E</td><td>最优判别器的 \(J_x\) 不为零，所以梯度不消失</td><td>在不可辨识方向上 \(J_x\equiv0\)，梯度恰好为零</td></tr>
+          <tr><td>CAFM §3.1</td><td>零空间：一个点上多个速度得到相同分数，加 OT 正则选最小范数解</td><td>更关键的是全局零空间（散度为零的误差）；OT 项恰是选择原则，但后训练时被关掉</td></tr>
+          <tr><td>CAMF §3.2、图 3c</td><td>把生成器端点推向真实端点</td><td>只约束推前分布（定理 2），与 AFM 端点准则可辨识的内容相同</td></tr>
+          <tr><td>CAMF 附录 A.4</td><td>用条件速度做真样本，和 flow matching 一样无偏</td><td>线性论证不适用于有限区间（第 7 讲）；不动点上无偏差，但训练信号的方差随 \(\Delta\) 增大</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <aside class="aside"><p>这些都是可以用实验检验的陈述。写进论文之前，证明需要补全正则性条件，并讨论有限容量判别器下"接近不可辨识"的方向会怎样。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>CAFM 的最优判别器只能看见改变边缘路径的速度误差：\(\nabla\!\cdot(p_te_t)=0\) 时最优判别器是常数，生成器没有梯度（定理 1）。</span></li>
+      <li><span>CAMF 与 AFM 只约束每个区间上的推前分布（定理 2）；区间准则的锚点、条件路径真样本、1/Δ 归一化只改变优化几何，不改变不动点。</span></li>
+      <li><span>精确积分的采样分布不受影响；受影响的是漂移、去噪器与 CFG、少步离散化，以及"收敛到真实流"这类表述。</span></li>
+      <li><span>Benamou–Brenier 给出等价类内的选择原则，CAFM 的 OT 项恰是它，却在后训练时被关掉；设计只作用于不可辨识方向的正则是一个清楚的研究问题。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

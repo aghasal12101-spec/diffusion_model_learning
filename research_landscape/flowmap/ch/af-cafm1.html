@@ -1,0 +1,105 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">对抗 flow 深读 · 第 3 讲 · CAFM（一）· ECCV 2026</p>
+    <h1>换一把尺子量速度：<em>势函数与 JVP 判别器</em></h1>
+    <p class="lede">CAFM 问的不是"怎么少步"，而是"flow matching 为什么不加引导就会生成跑偏的样本"。它的回答是：L2 损失是一把各向同性的尺子，有限容量下决定了模型怎么泛化；换成一个学出来的尺子，泛化会不同。为了在连续时间里实现这把尺子，它让判别器输出一个标量势，再用势的方向导数给速度打分。这一讲读动机和构造。</p>
+    <div class="byline"><span>arXiv <b><a href="https://arxiv.org/abs/2604.11521" target="_blank" rel="noopener">2604.11521</a></b></span><span>对应原文 <b>§1–3、附录 0.C、0.F、0.G</b></span></div>
+    <div class="tagrow"><span>泛化与度量</span><span>标量势</span><span>方向导数</span><span>后训练</span></div>
+  </div>
+  <aside class="aside"><p>作者与 AFM 相同。CAFM 在相关工作里直接说"我们的工作是 AFM 在连续时间上的扩展"。</p></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>动机：同一个最优解，不同的泛化</h2>
+      <p>flow matching 用条件速度做回归：\(\mathcal L_{\text{FM}}=\mathbb E\,d\big(G(x_t,t),\bar v_t\big)\)。只要准则 \(d\) 满足"期望意义下的最优解是均值"，就学到边缘速度。附录 0.C 证明任何正定二次型都满足：</p>
+      <div class="derive">
+        <div class="eq">$$\nabla_a\,\mathbb E_b\big[(a-b)^\top M(a-b)\big]=2M\big(a-\mathbb E[b]\big)=0\ \Longrightarrow\ a=\mathbb E[b]$$</div>
+        <div class="why">展开后 \(\mathbb E[b^\top Mb]\) 与 \(a\) 无关；\(M\) 正定所以没有零特征值</div>
+      </div>
+      <p>所以无论 \(M\) 取什么，无限容量下都收敛到同一个真实流，也就是记住训练集。<b>有限容量时，准则决定了模型怎么泛化</b>。L2 是 \(M=I\)，即各向同性的欧氏距离，它不知道数据流形的形状；作者认为这是无引导时生成跑偏、只能靠 CFG 拉回来的原因之一（§2.1）。</p>
+      <p>自然的想法是换一个"流形感知"的距离。但数据流形事先不知道；用固定的感知网络（如 LPIPS 类特征距离）又会被生成器钻空子。于是让准则也被学出来，并和生成器一起训练：这就是一个对抗博弈。</p>
+      <h3>讲义的提醒</h3>
+      <p>"换度量会改变泛化"在直觉上合理，但论文没有做受控实验去单独验证它，比如在同一个模型上比较几种固定的 \(M\)。后面所有"判别器是更好的度量"的说法，都建立在这个没有直接检验的前提上。第 4 讲会给出一个局部推导，说明 CAFM 的判别器在理想情况下大致对应哪一种 \(M\)。</p>
+    </div>
+    <aside class="aside">
+      <p>AFM §3.6 已经提出同样的猜测；CAFM 把它变成了整篇论文的动机。</p>
+      <p>作者的另一条理由：flow matching 通过和 score matching 的联系最小化前向 KL，倾向覆盖所有模式；对抗目标更接近 JS 散度（§5）。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>为什么 AFM 不能直接推到连续时间</h2>
+      <p>AFM 的判别器比较跳跃的端点。区间 \(|t-s|\) 越小，真端点和假端点越靠近，判别器要在越来越小的距离上分出真假，就需要越来越陡的梯度，训练越来越不稳定；\(|t-s|=0\) 时目标直接失效。AFM 还要依赖梯度惩罚、判别器增强、判别器重载来对付梯度消失（§2.2）。</p>
+      <p>连续时间的生成器输出的是速度，不是位置。CAFM 的想法是：既然速度是位置对时间的导数，就在判别器的<b>导数空间</b>里比较速度。</p>
+    </div>
+    <aside class="aside"><p>CAMF 后来换了一种方式处理同一个问题：保留有限区间，把势能差除以区间长度。见第 7 讲。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>构造：势函数的方向导数</h2>
+      <p>判别器仍是标量函数 \(D(x_t,t)\)，但不直接用它的值，而用它沿切向量 \((\dot x,\dot t)\) 的方向导数做 logit（原文式 17）：</p>
+      <div class="display result">$$D_{\text{jvp}}(x_t,t,\dot x,\dot t)=\frac{\partial D(x_t,t)}{\partial x_t}\,\dot x+\frac{\partial D(x_t,t)}{\partial t}\,\dot t. \tag{1}$$</div>
+      <p>真切向量用条件速度 \((\bar v_t,1)\)，假切向量用生成器的速度 \((G(x_t,t),1)\)，两者在<b>同一个点</b> \(x_t\) 上求值。博弈用最小二乘形式（原文式 20–22）：</p>
+      <div class="display">$$\mathcal L^D=\mathbb E\Big[\big(D_{\text{jvp}}(x_t,t,\class{ta}{\bar v_t},1)-1\big)^2+\big(D_{\text{jvp}}(x_t,t,\class{tb}{G},1)+1\big)^2\Big],\qquad \mathcal L^G=\mathbb E\Big[\big(D_{\text{jvp}}(x_t,t,\class{tb}{G},1)-1\big)^2\Big]. \tag{2}$$</div>
+      <p><span class="hl-a">真速度</span>方向上的方向导数被推向 +1，<span class="hl-b">生成器速度</span>方向上的被推向 −1；生成器则想让自己的方向导数也变成 +1。直观上，判别器学一个势：沿真实流动方向势升高，沿生成器方向势降低；生成器被推着往势升高最快的方向调整。论文图 2 描述的均衡是：生成器学到真实流，判别器处处平坦。</p>
+      <h3>另外两项</h3>
+      <p><b>居中惩罚</b>（原文式 23）：目标只依赖 \(D\) 的导数，\(D\) 的绝对值可以漂移，所以加 \(\lambda_{\text{cp}}\mathbb E[D(x_t,t)^2]\)，\(\lambda_{\text{cp}}=0.001\)。</p>
+      <p><b>零空间与 OT 正则</b>（原文式 24）：判别器把 \(n\) 维速度投影成一个标量，很多速度会得到相同的分数。生成器可能利用这个零空间，判别器再去追，收敛变慢。于是加一个连续时间的 OT 正则，鼓励生成器选最小范数的解：</p>
+      <div class="display">$$\mathcal L^G_{\text{ot}}=\mathbb E\Big[\tfrac1n\|G(x_t,t)\|_2^2\Big]. \tag{3}$$</div>
+      <p>它是 AFM 的 OT 正则在 \(|t-s|\to0\) 时的极限。从头训练时沿用 AFM 的做法逐渐减小 \(\lambda_{\text{ot}}\)；<b>后训练时直接设 \(\lambda_{\text{ot}}=0\)</b>，理由是完全去掉欧氏范数带来的偏差。最终目标（原文式 25–26）：判别器是式 (2) 加居中惩罚，<b>不需要梯度惩罚</b>；生成器是式 (2) 加 \(\lambda_{\text{ot}}\) 乘式 (3)。每更新一次生成器，判别器更新 \(N\) 次，让它保持在接近最优的状态。</p>
+    </div>
+    <aside class="aside">
+      <p>"零空间"这件事作者只从逐点的角度讨论：一个点上的多个速度得到同样的分数。第 5 讲会说明，更关键的是一个<b>全局</b>的零空间：所有不改变边缘分布的速度误差，判别器都看不见。</p>
+      <p>注意：后训练时生成器损失里<b>只有对抗项</b>，没有 flow matching 损失。</p>
+    </aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>实现细节</h2>
+      <pre class="algo"># 摘自原文算法 1（PyTorch，节选）
+x_t = (1 - t) * x + t * z;  v_t = -x + z;  u_t = G(x_t, t)
+if mode == "dis":
+    o, do = vmap(lambda *tan: jvp(D, (x_t, t), tan))(stack([v_t, u_t]), stack([T, T]))
+    dv, du = unbind(do)
+    return mean((dv - 1)**2) + mean((du + 1)**2) + mean(o**2) * cp_scale
+else:
+    _, du = jvp(D, (x_t, t), (u_t, T))
+    return mean((du - 1)**2) + mean(u_t**2) * ot_scale</pre>
+      <ul class="plain">
+        <li><b>前向模式求导</b>：一次前向同时得到 \(D\) 的值和方向导数；用 vmap 在同一个点上并行算两个切向量。</li>
+        <li><b>判别器结构</b>：与生成器相同（SiT-XL/2 时约 675M 参数），加一个 [CLS] token 输出 logit。把判别器的 LayerNorm 换成 RMSNorm 能显著提升稳定性（附录 0.G：LayerNorm 下判别器梯度范数会出现大尖峰）。</li>
+        <li><b>注意力</b>：用 PyTorch 缩放点积注意力的 math 内核，它原生支持 JVP 和 vmap。</li>
+        <li><b>分布式</b>：要写成 <code>ddp(jvp(D))</code>，不能写成 <code>jvp(ddp(D))</code>，否则 DDP 的梯度同步逻辑和 JVP 冲突（附录 0.F）。</li>
+      </ul>
+      <h3>为什么定位成后训练</h3>
+      <p>作者认为 FM 和 CAFM 学的是同一个真实流，只在泛化上不同，所以先用便宜的 FM 预训练、再用 CAFM 后训练最划算（§3.3）。从头训练也可以，但收敛比 FM 慢（第 6 讲）。代价方面，SiT-XL/2 后训练每个 epoch 的墙钟时间约为 FM 的 4.8 倍（附录 0.H），来源是额外的判别器、它的前向和 JVP 反传，以及每次生成器更新对应的 16 次判别器更新。</p>
+    </div>
+    <aside class="aside">
+      <p>作者对"判别器更新 16 次"的解释（附录 0.H）：判别器用条件速度的蒙特卡洛样本估计"流势"，这和 flow matching 用条件速度估计边缘速度类似，所以生成器的收敛不会因此慢 16 倍。</p>
+      <p>本讲义第 1 阶段的 CIFAR 代码（<code>experiments/fm_gan_cifar</code>）里的 velocity 变体就是按这个算法实现的。</p>
+    </aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>小结</h2>
+    <ol>
+      <li><span>动机：任何正定二次型都给出同一个最优解，但有限容量下准则决定泛化；CAFM 想用学出来的准则代替 L2。这个前提本身没有受控实验检验。</span></li>
+      <li><span>构造：判别器是标量势，用它沿切向量的方向导数（JVP）打分；真切向量是条件速度，假切向量是生成器速度，在同一点上比较。</span></li>
+      <li><span>后训练时生成器只受对抗项约束（\(\lambda_{\text{ot}}=0\)），判别器不需要梯度惩罚，但每步要更新 16 次，成本约为 FM 的 4.8 倍。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>

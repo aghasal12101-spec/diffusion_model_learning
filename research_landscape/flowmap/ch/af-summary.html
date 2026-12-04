@@ -1,0 +1,139 @@
+<header class="row cover">
+  <div class="main">
+    <p class="eyebrow">对抗 flow 深读 · 第 9 讲 · 收束</p>
+    <h1>总结：<em>三篇对照、问题与方向</em></h1>
+    <p class="lede">把整条线收拢起来：三篇各自约束了什么、依赖什么、证明了什么；问题按理论和实验分开列；最后是由这些问题直接推出的研究方向和最小实验，以及一组自测题。</p>
+    <div class="byline"><span>覆盖 <b>AFM · CAFM · CAMF</b></span></div>
+  </div>
+  <aside class="aside"></aside>
+</header>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">1</span>三篇对照</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th></th><th>AFM</th><th>CAFM</th><th>CAMF</th></tr></thead>
+        <tbody>
+          <tr><td>生成器</td><td>映射 \(G(x_s,s,t)\)</td><td>速度 \(G(x_t,t)\)</td><td>平均速度 \(u(z_t,r,t)\)</td></tr>
+          <tr><td>判别器的分数</td><td>端点 \(D(x_t,t)\)</td><td>方向导数 \(\nabla D\cdot\dot x+\partial_tD\)</td><td>\((D(z_t,t)-D(z_r,r))/\Delta\)</td></tr>
+          <tr><td>真样本</td><td>独立插值的 \(x_t\)</td><td>条件速度 \(\varepsilon-x\)</td><td>同一对 \((x,\varepsilon)\) 的 \(z_r\)</td></tr>
+          <tr><td>对抗项能辨识的</td><td>推前分布</td><td>边缘路径（连续性方程）</td><td>每个区间的推前分布</td></tr>
+          <tr><td>选择原则</td><td>OT 正则（衰减到 0.001）</td><td>连续 OT 项（后训练时关掉）</td><td>无（\(\lambda_{\text{ot}}=0\)，无 MF 损失）</td></tr>
+          <tr><td>稳定性手段</td><td>R1/R2、DA、EMA 重载、手动判别器重载、梯度归一化</td><td>每步 16 次判别器更新、RMSNorm、小学习率</td><td>4 次判别器更新、5 千步热身、批大小 2</td></tr>
+          <tr><td>论文的理论</td><td>Brenier 唯一性（一维验证）</td><td>线性性、沿轨迹一致、梯度不消失（逐点论证）</td><td>Taylor 一致、数值条件（依赖未保证的 Lipschitz）</td></tr>
+          <tr><td>代表结果</td><td>ImageNet 256 一步 2.38；112 层一步 1.94</td><td>SiT 无引导 8.26→3.63；有引导 2.06→1.53</td><td>iMF 4 步平均 FID 13.13→7.88（相对 MF-T）</td></tr>
+          <tr><td>最大的弱点</td><td>大量手工技巧，OT 本身的贡献未分离</td><td>只在多步下评估；增益随 CFG 消失；超参数窗口窄</td><td>评估协议（记忆化风险、无算力对照、单薄消融）</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <aside class="aside"><p>一句话概括演化：判别器从"给样本打分"（AFM），到"给速度打分"（CAFM），再到"给一段跳跃打分"（CAMF）；但在可辨识的内容上，三者都停留在分布层面。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">2</span>问题总表</h2>
+      <h3>理论</h3>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>问题</th><th>涉及</th><th>讲次</th></tr></thead>
+        <tbody>
+          <tr><td>对抗项只辨识分布层面的量；均衡不唯一</td><td>三篇</td><td>5</td></tr>
+          <tr><td>"只有 \(G=v_t\) 才均衡""收敛到真实流"不成立</td><td>CAFM</td><td>4、5</td></tr>
+          <tr><td>LS 损失中的条件速度方差项未讨论</td><td>CAFM、CAMF</td><td>4</td></tr>
+          <tr><td>"判别器是更好的度量"没有形式化（候选：\(\Sigma_t^{-1}\)）</td><td>CAFM</td><td>3、4</td></tr>
+          <tr><td>有限 \(\lambda_{\text{ot}}\) 下的解不是 Brenier 映射；高维唯一性未验证</td><td>AFM</td><td>1</td></tr>
+          <tr><td>A.4 的线性论证不适用于有限区间（不动点上碰巧无偏）</td><td>CAMF</td><td>7</td></tr>
+          <tr><td>命题 2 依赖未被保证的 Lipschitz 条件；没有不动点分析</td><td>CAMF</td><td>7</td></tr>
+          <tr><td>区间准则 = 端点准则 + 按 Δ 重新加权</td><td>CAMF</td><td>7</td></tr>
+        </tbody>
+      </table></div>
+      <h3>实验</h3>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>问题</th><th>涉及</th><th>讲次</th></tr></thead>
+        <tbody>
+          <tr><td>训练集即参考集 + 小数据 + 按同一指标选检查点：记忆化风险</td><td>CAMF</td><td>8</td></tr>
+          <tr><td>缺少算力对齐的对照；缺少"AFM + 同样加权"的对照</td><td>CAMF</td><td>8</td></tr>
+          <tr><td>核心消融只有两个数据集，CUB 上结论相反</td><td>CAMF</td><td>8</td></tr>
+          <tr><td>只在多步下评估；增益随 CFG 消失；sFID 在高 CFG 下变差</td><td>CAFM</td><td>6</td></tr>
+          <tr><td>超参数窗口极窄，10 epoch 后饱和，无训练曲线</td><td>CAFM</td><td>6</td></tr>
+          <tr><td>JiT 的 FM 对照未复现</td><td>CAFM</td><td>6</td></tr>
+          <tr><td>依赖手动判别器重载、多阶段手调日程、外部分类器引导</td><td>AFM</td><td>2</td></tr>
+          <tr><td>无种子、无误差条</td><td>三篇</td><td>—</td></tr>
+        </tbody>
+      </table></div>
+    </div>
+    <aside class="aside"></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">3</span>由问题推出的研究方向</h2>
+      <div class="tablewrap"><table class="cmp">
+        <thead><tr><th>方向</th><th>想法</th><th>最小实验</th><th>风险</th></tr></thead>
+        <tbody>
+          <tr><td><b>A. 可辨识性 + 选择原则</b>（推荐）</td><td>把 AFM、CAFM、CAMF 统一成分布层面的准则；设计只作用在不可辨识方向上的正则（只罚误差的无散部分，或小权重 FM/MF 锚点）</td><td>二维上长时间纯对抗训练，比较有无选择原则：留出集 FM 损失、同噪声输出漂移、少步质量、学习率稳定窗口</td><td>CAFM 表 9 显示 \(\mathbb E\|G\|^2\) 会伤害多步 FID；新正则需要在少步与稳定性上体现收益</td></tr>
+          <tr><td><b>B. 低方差的真样本</b></td><td>用老师 ODE 端点或多个后验样本替代条件路径端点，消除长区间的"真端点云"</td><td>在阶段 0、阶段 1 代码的 interval 变体中替换真样本</td><td>需要老师，不再是纯数据驱动</td></tr>
+          <tr><td><b>C. 区间加权与采样</b></td><td>系统研究对抗信号在 \((t,\Delta)\) 上的权重与采样分布</td><td>扫描权重函数，观察 1 步与多步的取舍</td><td>单独发表分量偏轻，适合并入 A</td></tr>
+          <tr><td><b>D. 不要判别器的精度加权 FM</b></td><td>若 \(\Sigma_t^{-1}\) 的局部推导成立，用去噪器 Jacobian 估计 \(\Sigma_t\)，直接做加权 flow matching</td><td>先在二维上检验判别器梯度与 \(\Sigma_t^{-1}(v_t-G)\) 的夹角</td><td>高风险；高维下估计与求逆代价大</td></tr>
+          <tr><td><b>E. 评估协议</b></td><td>留出集 FID、最近邻记忆化检查、多种子、算力对齐</td><td>任何论文都应包含</td><td>本身不是贡献</td></tr>
+        </tbody>
+      </table></div>
+      <p>如果目标是顶会论文，A + B 的组合最完整：一个干净的理论结论（第 5 讲，已有数值验证），一个由理论推出的方法，再在 CIFAR-10 上做算力对齐、多种子的验证。本讲义阶段 0 和阶段 1 的代码都可以直接复用。动手之前还需要做更完整的文献调研，相关的关键词有可辨识性、连续性方程、Benamou–Brenier 最优传输。</p>
+    </div>
+    <aside class="aside"><p>代码位置：二维实验 <code>experiments/fm_gan_toy</code>，CIFAR 实验 <code>experiments/fm_gan_cifar</code>，可辨识性检查 <code>experiments/identifiability</code>。</p></aside>
+  </div>
+</section>
+
+<section>
+  <div class="row">
+    <div class="main">
+      <h2><span class="num">4</span>自测题</h2>
+      <details>
+        <summary>1. 为什么 AFM 的判别器不能看源样本？</summary>
+        <div><p>训练时 \(x\)、\(z\) 独立抽样，真样本对 \((x_s,x_t)\) 服从乘积分布 \(p_s\otimes p_t\)；确定性生成器给出的样本对集中在映射的图像上，二者永远不可能相等，目标不可满足，训练振荡或发散。只看目标端时，判别器比较的是两个边缘分布，确定映射可以做到相等。</p></div>
+      </details>
+      <details>
+        <summary>2. CAFM 里，为什么把条件速度当真切向量在"差的期望"里是对的？这个论证换到 CAMF 为什么不成立？</summary>
+        <div><p>JVP 关于切向量线性：\(\mathbb E[\nabla D\cdot\bar v_t\mid x_t]=\nabla D\cdot v_t\)，期望可以穿过去。CAMF 的分数是 \(D(z_t-\Delta\bar v)\) 的函数，关于 \(\bar v\) 非线性，期望穿不过去：\(\mathbb E[D(z_t-\Delta\bar v)]\) 既不等于 \(D\) 在 Euler 端点的值，更不等于在 flow map 端点的值。不过 LS 损失的一次项只依赖边缘分布，所以不动点上并无偏差，代价是方差。</p></div>
+      </details>
+      <details>
+        <summary>3. 生成器速度等于真实速度加一个旋转场，CAFM 的判别器能看出来吗？</summary>
+        <div><p>在各向同性高斯这类旋转不改变边缘分布的情形下看不出来。一般地，只要 \(\nabla\!\cdot(p_t\,e)=0\)，分部积分给出 \(\mathbb E[\nabla D\cdot e]=0\)，LS 损失 \(\ge2\)，最优判别器是常数，生成器梯度为零（第 5 讲定理 1，实验中损失停在 2.0000）。</p></div>
+      </details>
+      <details>
+        <summary>4. 去掉锚点 \(D(z_t,t)\) 和 \(1/\Delta\) 之后，CAMF 的准则变成了什么？和 AFM 差在哪？</summary>
+        <div><p>变成用 LS 损失直接比较 \(D(z_r,r)\) 与 \(D(\hat z_r,r)\) 的端点准则，与 AFM 的区别只剩损失形式（LS 对相对论）、真样本取条件路径点（边缘分布相同）、不用梯度惩罚。两者能辨识的都是推前分布；CAMF 的 \(1/\Delta\) 让传给生成器的梯度不随区间缩短而消失，本质是按区间长度重新加权。</p></div>
+      </details>
+      <details>
+        <summary>5. CAFM 为什么后训练时设 \(\lambda_{\text{ot}}=0\)？这样做有什么风险？</summary>
+        <div><p>作者的理由是去掉欧氏范数带来的偏差，表 9 也显示 0.01 时多步 FID 变差。风险是：连续 OT 项恰好是 Benamou–Brenier 动能，是等价类内唯一的选择原则；关掉之后，加上生成器损失里没有 FM 项，不可辨识方向上没有回复力，可能漂移，速度不再是条件期望，影响 CFG、编辑、少步离散化。</p></div>
+      </details>
+      <details>
+        <summary>6. 如果你是 CAMF 的审稿人，最想让作者补的两个实验是什么？</summary>
+        <div><p>一是留出集 FID 与最近邻记忆化检查，因为训练集就是参考集、数据小、按同一指标挑检查点；二是算力对齐的对照（MF-T 多训同样的 GPU 小时）以及"AFM + 同样 1/Δ 加权 + LS 损失"的对照，用来分离各部分的贡献。</p></div>
+      </details>
+      <details>
+        <summary>7. 不可辨识方向上的误差会改变精确积分时的采样分布吗？</summary>
+        <div><p>不会。速度误差满足 \(\nabla\!\cdot(p_te)=0\) 时，ODE 推出同一条边缘路径；SDE 中由速度推出的 score 误差与 \(e\) 只差一个时间相关的标量，Fokker–Planck 方程的解也不变。受影响的是单条轨迹、隐含的去噪器、CFG 与少步离散化。</p></div>
+      </details>
+    </div>
+    <aside class="aside"><p>能用自己的话答出这些问题，这三篇就算读透了。</p></aside>
+  </div>
+</section>
+
+<section class="row">
+  <div class="main summary">
+    <h2>全程小结</h2>
+    <ol>
+      <li><span>AFM 用 OT 正则解决映射层面的非唯一性；CAFM 用势函数的方向导数把对抗训练推到连续时间；CAMF 把方向导数沿跳跃平均，用于 MeanFlow 的领域迁移。</span></li>
+      <li><span>三篇的对抗项能辨识的都是分布层面的量；后两篇在后训练时去掉了所有选择原则，这是理论上最值得追问的地方。</span></li>
+      <li><span>CAFM 的核心实验扎实，但解释和评估范围有限；CAMF 的实验需要更严格的评估协议和对照。</span></li>
+      <li><span>最直接的研究机会：为不可辨识方向设计选择原则，并降低长区间真样本的方差。</span></li>
+    </ol>
+  </div>
+  <aside class="aside"></aside>
+</section>
